@@ -230,7 +230,9 @@ def get_products_by_status(status: str) -> list:
 
 
 # ============ Funciones Auxiliares ============
-def download_and_process_image(url: str, sku: str, variant: str) -> bool:
+def download_and_process_image(
+    url: str, sku: str, variant: str, origin: str = "online"
+) -> bool:
     """
     Download image from URL, process it, and save.
     
@@ -265,7 +267,8 @@ def download_and_process_image(url: str, sku: str, variant: str) -> bool:
             'source_url': url,
             'scale': DEFAULT_PRODUCT_SCALE,
             'offset_x': 0,
-            'offset_y': 0
+            'offset_y': 0,
+            'origin': origin,
         }
         return True
 
@@ -294,6 +297,7 @@ def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
             "scale": DEFAULT_PRODUCT_SCALE,
             "offset_x": 0,
             "offset_y": 0,
+            "origin": "drive",
         }
         return True
     except (DriveConfigurationError, DriveAccessError) as exc:
@@ -302,7 +306,7 @@ def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
         return False
 
 
-def display_image_preview(sku: str):
+def display_image_preview(sku: str, context: str):
     """Display preview of already approved images."""
     output_dir = get_images_dir()
     
@@ -321,7 +325,10 @@ def display_image_preview(sku: str):
 
             if image_path.exists():
                 st.image(str(image_path), use_container_width=True, caption=f"Imagen: {label}")
-                if st.button(f"🗑️ Eliminar {label}", key=f"delete_{variant}"):
+                if st.button(
+                    f"🗑️ Eliminar {label}",
+                    key=f"{context}_{sku}_delete_{variant}",
+                ):
                     image_path.unlink()
                     st.session_state.storage.sync_estado_with_files([sku])
                     st.session_state.audit.record("delete_image", sku, {"variant": variant, "file": image_path.name})
@@ -330,7 +337,7 @@ def display_image_preview(sku: str):
                 st.info(f"No hay imagen {label}")
 
 
-def render_preview_controls():
+def render_preview_controls(context: str):
     """Render preview controls when `st.session_state.current_preview` is set."""
     preview = st.session_state.current_preview
     if not preview:
@@ -340,12 +347,15 @@ def render_preview_controls():
     pil = preview['pil']
     sku = preview['sku']
     variant = preview['variant']
+    if preview.get("origin") and preview["origin"] != context:
+        return
+    key_scope = f"{context}_{sku}_{variant}"
 
     col1, col2 = st.columns([3, 1])
     with col1:
-        scale = st.slider("Escala del producto", 0.65, 0.95, float(preview.get('scale', DEFAULT_PRODUCT_SCALE)), step=0.01, key='scale_slider')
-        offset_x = st.number_input("Offset X (px)", min_value=-500, max_value=500, value=int(preview.get('offset_x', 0)), step=1, key='offset_x')
-        offset_y = st.number_input("Offset Y (px)", min_value=-500, max_value=500, value=int(preview.get('offset_y', 0)), step=1, key='offset_y')
+        scale = st.slider("Escala del producto", 0.65, 0.95, float(preview.get('scale', DEFAULT_PRODUCT_SCALE)), step=0.01, key=f"{key_scope}_scale")
+        offset_x = st.number_input("Offset X (px)", min_value=-500, max_value=500, value=int(preview.get('offset_x', 0)), step=1, key=f"{key_scope}_offset_x")
+        offset_y = st.number_input("Offset Y (px)", min_value=-500, max_value=500, value=int(preview.get('offset_y', 0)), step=1, key=f"{key_scope}_offset_y")
 
     # Update session state
     st.session_state.current_preview['scale'] = scale
@@ -360,13 +370,13 @@ def render_preview_controls():
     # Save buttons
     col_a, col_b = st.columns(2)
     with col_a:
-        if st.button(f"Guardar como {variant[-1]}", key=f"save_preview_{variant}"):
+        if st.button(f"Guardar como {variant[-1]}", key=f"{key_scope}_save"):
             output_dir = get_images_dir()
             output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
             if output_path.exists():
                 st.warning(f"El archivo {output_path.name} ya existe.")
                 c_yes, c_no = st.columns(2)
-                if c_yes.button("Sobrescribir", key=f"overwrite_{variant}"):
+                if c_yes.button("Sobrescribir", key=f"{key_scope}_overwrite"):
                     success = st.session_state.processor.process_and_save(
                         pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
                     )
@@ -379,7 +389,7 @@ def render_preview_controls():
                         st.success(f"✅ Imagen guardada: {output_path.name}")
                         st.session_state.current_preview = None
                         st.rerun()
-                if c_no.button("Cancelar", key=f"cancel_overwrite_{variant}"):
+                if c_no.button("Cancelar", key=f"{key_scope}_cancel_overwrite"):
                     st.info("Operación cancelada.")
             else:
                 success = st.session_state.processor.process_and_save(
@@ -395,7 +405,7 @@ def render_preview_controls():
                     st.session_state.current_preview = None
                     st.rerun()
     with col_b:
-        if st.button("Cancelar", key='cancel_preview'):
+        if st.button("Cancelar", key=f"{key_scope}_cancel"):
             st.session_state.current_preview = None
             st.rerun()
 
@@ -496,7 +506,7 @@ def render_sidebar():
 
     st.sidebar.markdown("**Filtrar por estado**")
     filter_opt = st.sidebar.radio(
-        "",
+        "Estado",
         options=[
             "Cola de trabajo",
             "Todos",
@@ -510,6 +520,7 @@ def render_sidebar():
             "Con error",
         ],
         index=0,
+        label_visibility="collapsed",
     )
 
     search_q = st.sidebar.text_input("Buscar SKU o nombre", value="", key='sidebar_search')
@@ -607,7 +618,7 @@ def render_main_content():
         if temp_busqueda_key not in st.session_state:
             st.session_state[temp_busqueda_key] = product.get('BUSQUEDA', '')
 
-        st.text_input("Búsqueda (editable)", value=st.session_state[temp_busqueda_key], key=temp_busqueda_key)
+        st.text_input("Búsqueda (editable)", key=temp_busqueda_key)
     
     with col2:
         status_labels = {
@@ -778,7 +789,11 @@ def render_main_content():
                                 safe_url = json.dumps(url)
                                 copy_html = f'''<button onclick="navigator.clipboard.writeText({safe_url});">Copiar URL</button>'''
                                 components.html(copy_html, height=40)
-                                st.text_input("URL", value=url, key=f"url_input_{result_idx}")
+                                st.text_input(
+                                    "URL",
+                                    value=url,
+                                    key=f"online_{sku}_url_input_{result_idx}",
+                                )
                             
                             # Botones de acciÃ³n
                             col1, col2, col3, col4 = st.columns([1,1,1,1])
@@ -787,7 +802,7 @@ def render_main_content():
                                 with btn_col:
                                     if st.button(
                                         f"Usar como {variant[-1]}",
-                                        key=f"img_{result_idx}_{variant}",
+                                        key=f"online_{sku}_img_{result_idx}_{variant}",
                                         use_container_width=True,
                                         disabled=not bool(preview_payload),
                                     ):
@@ -808,12 +823,12 @@ def render_main_content():
         with preview_slot:
             if st.session_state.current_preview:
                 st.divider()
-                render_preview_controls()
+                render_preview_controls("online")
 
         # --- ImÃ¡genes elegidas ---
         st.divider()
         st.subheader("Imágenes elegidas")
-        display_image_preview(sku)
+        display_image_preview(sku, "online")
     
     # --- Tab 2: Subir Archivo ---
     with tab2:
@@ -822,7 +837,7 @@ def render_main_content():
         uploaded_file = st.file_uploader(
             "Selecciona una imagen",
             type=["jpg", "jpeg", "png", "webp"],
-            key="file_uploader"
+            key=f"upload_{sku}_file_uploader"
         )
         
         if uploaded_file:
@@ -832,10 +847,18 @@ def render_main_content():
             st.image(image, caption="Imagen seleccionada", use_container_width=True)
 
             # Prepare preview state for uploaded image
-            upload_variant = st.radio("Guardar como", ["sku_1", "sku_2", "sku_3", "sku_4"], horizontal=True, key="upload_variant")
+            upload_variant = st.radio(
+                "Guardar como",
+                ["sku_1", "sku_2", "sku_3", "sku_4"],
+                horizontal=True,
+                key=f"upload_{sku}_variant",
+            )
             col_p, col_action = st.columns([3, 1])
             with col_action:
-                if st.button("Preparar previsualización", key='prepare_upload'):
+                if st.button(
+                    "Preparar previsualización",
+                    key=f"upload_{sku}_prepare",
+                ):
                     st.session_state.current_preview = {
                         'pil': image,
                         'sku': sku,
@@ -843,28 +866,38 @@ def render_main_content():
                         'source_url': 'uploaded',
                         'scale': DEFAULT_PRODUCT_SCALE,
                         'offset_x': 0,
-                        'offset_y': 0
+                        'offset_y': 0,
+                        'origin': 'upload',
                     }
-                    st.rerun()
 
             if st.session_state.current_preview:
-                render_preview_controls()
+                render_preview_controls("upload")
     
     # --- Tab 3: Pegar URL ---
     with tab3:
         st.subheader("Descargar desde URL")
         
-        url_input = st.text_input("Pega la URL de la imagen", placeholder="https://...")
+        url_input = st.text_input(
+            "Pega la URL de la imagen",
+            placeholder="https://...",
+            key=f"url_{sku}_input",
+        )
         
         if url_input:
             col1, col2, col3, col4 = st.columns(4)
             
             for btn_col, variant in zip([col1, col2, col3, col4], ["sku_1", "sku_2", "sku_3", "sku_4"]):
                 with btn_col:
-                    if st.button(f"Descargar como {variant[-1]}", key=f"url_{variant}", use_container_width=True):
-                        ok = download_and_process_image(url_input, sku, variant)
-                        if ok:
-                            st.rerun()
+                    if st.button(
+                        f"Descargar como {variant[-1]}",
+                        key=f"url_{sku}_{variant}",
+                        use_container_width=True,
+                    ):
+                        download_and_process_image(
+                            url_input, sku, variant, origin="url"
+                        )
+        if st.session_state.current_preview:
+            render_preview_controls("url")
     
     # --- Tab 4: Google Drive ---
     with tab4:
@@ -900,17 +933,16 @@ def render_main_content():
                                 variant = st.selectbox(
                                     "Usar como",
                                     ["sku_1", "sku_2", "sku_3", "sku_4"],
-                                    key=f"drive_variant_{item['id']}",
+                                    key=f"drive_{sku}_variant_{item['id']}",
                                 )
                                 if st.button(
                                     f"Preparar {variant[-1]}",
-                                    key=f"drive_use_{item['id']}",
+                                    key=f"drive_{sku}_use_{item['id']}",
                                     use_container_width=True,
                                 ):
-                                    if prepare_drive_image(item["id"], sku, variant):
-                                        st.rerun()
+                                    prepare_drive_image(item["id"], sku, variant)
                 if st.session_state.current_preview:
-                    render_preview_controls()
+                    render_preview_controls("drive")
             except (DriveConfigurationError, DriveAccessError) as exc:
                 logger.warning("Google Drive lookup failed: %s", exc)
                 st.error(str(exc))
@@ -918,13 +950,17 @@ def render_main_content():
     # --- Tab 5: Previsualización ---
     with tab5:
         st.subheader("Imágenes aprobadas para este SKU")
-        display_image_preview(sku)
+        display_image_preview(sku, "approved")
         st.markdown("**Archivos requeridos para pasar a FileZilla**")
         req_col1, req_col2 = st.columns(2)
         req_col1.write(f"Imagen principal: {'OK' if prod_status['inventory'].get('sku_1') else 'Falta'}")
         req_col2.write(f"Miniatura: {'OK' if prod_status['inventory'].get('mini') else 'Falta'}")
 
-        if st.button("Abrir carpeta de imagenes", use_container_width=True):
+        if st.button(
+            "Abrir carpeta de imagenes",
+            key=f"approved_{sku}_open_folder",
+            use_container_width=True,
+        ):
             images_path = get_images_dir().resolve()
             try:
                 system = platform.system()

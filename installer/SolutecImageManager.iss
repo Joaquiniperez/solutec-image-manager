@@ -1,5 +1,5 @@
 #define MyAppName "Solutec Image Manager"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppPublisher "Solutec"
 #define MyAppExeName "SolutecImageManager.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={localappdata}\Programs\SolutecImageManager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=SolutecImageManager-Setup-1.1.2
+OutputBaseFilename=SolutecImageManager-Setup-1.1.3
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
