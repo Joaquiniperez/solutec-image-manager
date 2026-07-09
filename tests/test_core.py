@@ -79,5 +79,16 @@ def test_database_sync_and_audit(tmp_path: Path):
     assert db.recent_audit(1)[0]["action"] == "sync"
 
 
+def test_database_audit_aliases_remain_compatible(tmp_path: Path):
+    db = Database(str(tmp_path / "aliases.db"))
+    db.audit("direct", details={"source": "audit"})
+    db.record("alias", "SKU-1", {"source": "record"})
+    assert db.recent_audit(2)[0]["action"] == "alias"
+    visible = db.tail(2)
+    assert visible[0]["action"] == "alias"
+    assert visible[0]["sku"] == "SKU-1"
+    assert visible[0]["details"] == {"source": "record"}
+
+
 def test_header_normalization():
     assert normalize_header(" Foto_1 (1200x1200) ") == "FOTO 1 (1200X1200)"
