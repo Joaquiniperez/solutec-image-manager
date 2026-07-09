@@ -19,4 +19,4 @@ if (-not $Iscc) {
 
 & $Iscc "installer\SolutecImageManager.iss"
 Write-Host ""
-Write-Host "Instalador creado en release\SolutecImageManager-Setup-1.1.1.exe"
+Write-Host "Instalador creado en release\SolutecImageManager-Setup-1.1.2.exe"

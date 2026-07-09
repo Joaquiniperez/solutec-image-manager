@@ -138,6 +138,23 @@ class ImageProcessor:
             logger.exception("Preview rendering failed")
             return b''
 
+    def download_thumbnail_bytes(
+        self, url: str, max_side: int = 520, timeout: int = 10
+    ) -> Optional[bytes]:
+        """Download server-side and return safe local JPEG preview bytes."""
+        image = self.download_image(url, timeout=timeout)
+        if image is None:
+            return None
+        try:
+            image = self.convert_to_rgb(ImageOps.exif_transpose(image))
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=82, optimize=True)
+            return buffer.getvalue()
+        except Exception:
+            logger.exception("Candidate thumbnail generation failed for %s", url)
+            return None
+
     def process_and_save(self, image: Image.Image, output_path: Path, canvas_size: int, scale: float = None, offset_x: int = 0, offset_y: int = 0) -> bool:
         """Process image and save to `output_path` as JPEG RGB with quality=95."""
         try:

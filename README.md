@@ -41,7 +41,7 @@ Si el ecommerce exige `1200x1200`, se puede cambiar `CANVAS_SIZE=1200` en `.env`
 
 ### Instalador recomendado
 
-Ejecutar `SolutecImageManager-Setup-1.1.1.exe`. No requiere Python. Crea un
+Ejecutar `SolutecImageManager-Setup-1.1.2.exe`. No requiere Python. Crea un
 acceso directo y guarda los archivos de trabajo en:
 
 ```text
@@ -173,7 +173,7 @@ Requiere Python e Inno Setup 6:
 ```
 
 El script ejecuta pytest y el smoke test integral antes de compilar. El
-resultado actual queda en `release\SolutecImageManager-Setup-1.1.1.exe`.
+resultado actual queda en `release\SolutecImageManager-Setup-1.1.2.exe`.
 
 ## Google Drive
 

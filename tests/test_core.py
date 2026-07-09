@@ -47,6 +47,20 @@ def test_mini_is_direct_resize_of_composed_main(tmp_path: Path):
     )
 
 
+def test_candidate_thumbnail_is_generated_as_local_jpeg(monkeypatch):
+    processor = ImageProcessor(min_image_size=10)
+    monkeypatch.setattr(
+        processor,
+        "download_image",
+        lambda url, timeout=10: Image.new("RGB", (1200, 800), "blue"),
+    )
+    payload = processor.download_thumbnail_bytes("https://protected.example/image")
+    assert payload is not None
+    thumbnail = Image.open(__import__("io").BytesIO(payload))
+    assert thumbnail.format == "JPEG"
+    assert max(thumbnail.size) == 520
+
+
 def test_queue_uses_stock_web_and_missing_main(tmp_path: Path):
     csv = tmp_path / "products.csv"
     csv.write_text(

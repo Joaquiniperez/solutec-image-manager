@@ -12,6 +12,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import platform
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Agregar src al path para importar mÃ³dulos
 sys.path.insert(0, str(Path(__file__).parent))
@@ -68,6 +69,30 @@ logger = logging.getLogger("solutec")
 @st.cache_data(ttl=90, show_spinner=False)
 def cached_drive_files(credentials_file: str, folder_id: str):
     return GoogleDriveGateway(credentials_file, folder_id).list_images()
+
+
+@st.cache_data(ttl=900, max_entries=100, show_spinner=False)
+def cached_candidate_previews(urls: tuple[str, ...]) -> dict[str, bytes | None]:
+    """Proxy remote thumbnails through Python to avoid browser hotlink blocks."""
+    def fetch(url: str):
+        processor = ImageProcessor(
+            canvas_size=CANVAS_SIZE,
+            mini_size=MINI_SIZE,
+            min_image_size=MIN_IMAGE_SIZE,
+            image_quality=IMAGE_QUALITY,
+        )
+        return url, processor.download_thumbnail_bytes(url)
+
+    previews: dict[str, bytes | None] = {}
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(urls)))) as executor:
+        futures = [executor.submit(fetch, url) for url in urls]
+        for future in as_completed(futures):
+            try:
+                url, payload = future.result()
+                previews[url] = payload
+            except Exception:
+                logger.exception("Candidate preview worker failed")
+    return previews
 
 
 def init_session_state():
@@ -700,7 +725,9 @@ def render_main_content():
             if st.button("🔄 Limpiar", use_container_width=True):
                 st.session_state.search_results = []
                 st.rerun()
-        
+
+        preview_slot = st.container()
+
         # --- Mostrar resultados ---
         if st.session_state.search_results:
             st.subheader(f"Candidatos ({len(st.session_state.search_results)})")
@@ -708,6 +735,13 @@ def render_main_content():
             # Grid de imÃ¡genes
             cols_per_row = 4
             results = st.session_state.search_results
+            candidate_urls = tuple(
+                result.get("image_url") or result.get("url") or ""
+                for result in results
+                if result.get("image_url") or result.get("url")
+            )
+            with st.spinner("Preparando previsualizaciones seguras..."):
+                preview_images = cached_candidate_previews(candidate_urls)
             
             for i in range(0, len(results), cols_per_row):
                 cols = st.columns(cols_per_row)
@@ -721,17 +755,25 @@ def render_main_content():
                     
                     with col:
                         try:
-                            # Mostrar thumbnail
-                            st.image(result['image_url'], use_container_width=True)
-                            
+                            url = result.get('image_url') or result.get('url') or ''
+                            preview_payload = preview_images.get(url)
+                            if preview_payload:
+                                st.image(preview_payload, use_container_width=True)
+                            else:
+                                st.warning(
+                                    "El sitio bloqueó la descarga automática o la imagen "
+                                    "ya no existe. Abrí la fuente y, si sirve, guardala "
+                                    "para usar «Subir archivo»."
+                                )
+
                             st.caption(f"📌 {result['title'][:50]}")
                             st.caption(f"Fuente: {result.get('source', '')}")
                             st.caption(f"Score: {result.get('score', 0)}")
 
                             # URL and actions
-                            url = result.get('image_url') or result.get('url') or ''
                             if url:
-                                st.markdown(f"[Abrir fuente]({result.get('source_url', url)})", unsafe_allow_html=True)
+                                source_page = result.get('page_url') or url
+                                st.markdown(f"[Abrir fuente]({source_page})")
                                 # Copy URL button via components
                                 safe_url = json.dumps(url)
                                 copy_html = f'''<button onclick="navigator.clipboard.writeText({safe_url});">Copiar URL</button>'''
@@ -743,20 +785,30 @@ def render_main_content():
                             
                             for btn_col, variant in zip([col1, col2, col3, col4], ["sku_1", "sku_2", "sku_3", "sku_4"]):
                                 with btn_col:
-                                    if st.button(f"Usar como {variant[-1]}", key=f"img_{result_idx}_{variant}", use_container_width=True):
+                                    if st.button(
+                                        f"Usar como {variant[-1]}",
+                                        key=f"img_{result_idx}_{variant}",
+                                        use_container_width=True,
+                                        disabled=not bool(preview_payload),
+                                    ):
                                         ok = download_and_process_image(url, sku, variant)
                                         if not ok:
                                             st.warning("No se pudo preparar la previsualización")
                                         else:
-                                            st.rerun()
+                                            st.success(
+                                                "Imagen preparada. Revisala en el editor "
+                                                "que aparece arriba de los candidatos."
+                                            )
 
                         except Exception as e:
                             st.warning(f"Error mostrando imagen: {str(e)[:50]}")
 
-        # If we have a current preview, render controls
-        if st.session_state.current_preview:
-            st.divider()
-            render_preview_controls()
+        # The slot was declared above the grid so the editor remains visible
+        # after choosing a candidate, even with many search results.
+        with preview_slot:
+            if st.session_state.current_preview:
+                st.divider()
+                render_preview_controls()
 
         # --- ImÃ¡genes elegidas ---
         st.divider()
