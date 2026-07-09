@@ -1,0 +1,48 @@
+from pathlib import Path
+
+from PIL import Image
+
+from src.database import Database
+from src.google_sheets import normalize_header
+from src.image_processing import ImageProcessor
+from src.product_loader import ProductLoader
+from src.workflow import expected_filename
+
+
+def test_expected_filenames():
+    assert expected_filename("ABC-1", "mini") == "ABC-1_mini.jpg"
+    assert expected_filename("ABC-1", "sku_4") == "ABC-1_4.jpg"
+
+
+def test_image_processing_keeps_square_and_jpeg(tmp_path: Path):
+    processor = ImageProcessor(canvas_size=1000, mini_size=300, min_image_size=10)
+    source = Image.new("RGBA", (700, 400), (255, 0, 0, 128))
+    main = tmp_path / "SKU_1.jpg"
+    mini = tmp_path / "SKU_mini.jpg"
+    assert processor.process_and_save(source, main, 1000)
+    assert processor.create_mini_from_main(main, mini)
+    assert Image.open(main).size == (1000, 1000)
+    assert Image.open(mini).size == (300, 300)
+    assert Image.open(main).format == "JPEG"
+
+
+def test_queue_uses_stock_web_and_missing_main(tmp_path: Path):
+    csv = tmp_path / "products.csv"
+    csv.write_text(
+        "SKU,NOMBRE DEL PRODUCTO,Stock Web,Foto 1 (1200x1200)\n"
+        "A,Disponible,2,\nB,Sin stock,0,\nC,Con foto,3,C_1.jpg\n",
+        encoding="utf-8",
+    )
+    loader = ProductLoader(str(csv))
+    assert [p["SKU"] for p in loader.get_work_queue()] == ["A"]
+
+
+def test_database_sync_and_audit(tmp_path: Path):
+    db = Database(str(tmp_path / "test.db"))
+    assert db.sync_products([{"SKU": "A", "PRODUCTO": "Producto"}]) == 1
+    db.audit("sync", "A", {"rows": 1})
+    assert db.recent_audit(1)[0]["action"] == "sync"
+
+
+def test_header_normalization():
+    assert normalize_header(" Foto_1 (1200x1200) ") == "FOTO 1 (1200X1200)"

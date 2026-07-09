@@ -1,0 +1,878 @@
+﻿"""Solutec Image Manager - Streamlit Application"""
+
+import streamlit as st
+import streamlit.components.v1 as components
+import os
+import sys
+from pathlib import Path
+from dotenv import load_dotenv
+import pandas as pd
+import json
+
+# Agregar src al path para importar mÃ³dulos
+sys.path.insert(0, str(Path(__file__).parent))
+
+from src.storage import StorageManager
+from src.audit import AuditLogger
+from src.image_processing import ImageProcessor
+from src.search_ddg import DDGImageSearcher
+from src.product_loader import ProductLoader
+from src.database import Database
+from src.google_sheets import (
+    GoogleSheetsGateway,
+    SheetsConflictError,
+    download_public_worksheet,
+)
+from src.workflow import (
+    effective_status,
+    export_data_map_1,
+    export_output_csv_updates,
+    file_inventory,
+    image_status,
+)
+
+# Cargar variables de entorno
+load_dotenv()
+
+# ============ ConfiguraciÃ³n de Streamlit ============
+st.set_page_config(
+    page_title="Solutec Image Manager",
+    page_icon="🖼️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# ============ InicializaciÃ³n de Estado ============
+DEFAULT_PRODUCT_SCALE = 0.82
+
+
+def init_session_state():
+    """Initialize Streamlit session state variables."""
+    data_dir = os.getenv("DATA_DIR", "data")
+    output_dir = os.getenv("OUTPUT_DIR", "output")
+    products_file = os.getenv("PRODUCTOS_FILE", "productos.csv")
+    approved_images_dir = str(Path(output_dir) / "imagenes_aprobadas")
+
+    if 'storage' not in st.session_state:
+        st.session_state.storage = StorageManager(
+            data_dir=data_dir,
+            approved_images_dir=approved_images_dir
+        )
+
+    if 'database' not in st.session_state:
+        st.session_state.database = Database(str(Path(data_dir) / "solutec.db"))
+    
+    if 'audit' not in st.session_state:
+        st.session_state.audit = AuditLogger(log_path=str(Path(data_dir) / "audit_log.jsonl"))
+    
+    if 'processor' not in st.session_state:
+        st.session_state.processor = ImageProcessor(
+            canvas_size=1000,
+            mini_size=300,
+            min_image_size=300
+        )
+    
+    if 'searcher' not in st.session_state:
+        st.session_state.searcher = DDGImageSearcher(max_results=20)
+    
+    if 'loader' not in st.session_state:
+        st.session_state.loader = ProductLoader(csv_path=products_file)
+        st.session_state.database.sync_products(st.session_state.loader.get_all_products())
+    
+    if 'selected_sku' not in st.session_state:
+        st.session_state.selected_sku = None
+    
+    if 'search_results' not in st.session_state:
+        st.session_state.search_results = []
+    
+    if 'selected_candidate' not in st.session_state:
+        st.session_state.selected_candidate = None
+    
+    # Preview state for adjusting scale/offset before saving
+    if 'current_preview' not in st.session_state:
+        st.session_state.current_preview = None
+
+
+def get_product_status(sku: str) -> dict:
+    """Get status information for a product."""
+    estado = st.session_state.storage.get_product_estado(sku)
+    product = st.session_state.loader.get_product_by_sku(sku)
+    
+    output_dir = Path("output/imagenes_aprobadas")
+    inventory = file_inventory(sku, output_dir)
+    physical_status = image_status(inventory)
+    status = effective_status(physical_status, estado.get("workflow_status", ""))
+    
+    return {
+        "estado": estado,
+        "product": product,
+        "sku_1_exists": bool(inventory.get("sku_1")),
+        "mini_exists": bool(inventory.get("mini")),
+        "has_any_image": any(inventory.values()),
+        "inventory": inventory,
+        "image_status": physical_status,
+        "status": status
+    }
+
+
+def get_products_by_status(status: str) -> list:
+    """Get products filtered by status."""
+    all_products = st.session_state.loader.get_all_products()
+    result = []
+    
+    for product in all_products:
+        sku = product['SKU']
+        prod_status = get_product_status(sku)
+        
+        if status == "pendiente" and prod_status["status"] == "pendiente":
+            result.append(product)
+        elif status == "parcial" and prod_status["status"] == "parcial":
+            result.append(product)
+        elif status == "imagenes_generadas" and prod_status["status"] == "imagenes_generadas":
+            result.append(product)
+        elif status == prod_status["status"]:
+            result.append(product)
+    
+    return result
+
+
+# ============ Funciones Auxiliares ============
+def download_and_process_image(url: str, sku: str, variant: str) -> bool:
+    """
+    Download image from URL, process it, and save.
+    
+    Args:
+        url: Image URL
+        sku: Product SKU
+        variant: Image variant (sku_1, sku_2, sku_3)
+        
+    Returns:
+        True if successful
+    """
+    try:
+        # Descargar imagen
+        with st.spinner(f"Descargando imagen..."):
+            image = st.session_state.processor.download_image(url)
+
+            if image is None:
+                st.error("❌ No se pudo descargar la imagen. Verificá la URL.")
+                return False
+
+        # Validar tamaÃ±o
+        is_valid, message = st.session_state.processor.validate_image_size(image)
+        if not is_valid:
+            st.error(f"❌ {message}")
+            return False
+
+        # Prepare preview state instead of immediate save
+        st.session_state.current_preview = {
+            'pil': image,
+            'sku': sku,
+            'variant': variant,
+            'source_url': url,
+            'scale': DEFAULT_PRODUCT_SCALE,
+            'offset_x': 0,
+            'offset_y': 0
+        }
+        return True
+
+    except Exception as e:
+        st.error(f"❌ Error: {str(e)}")
+        return False
+
+
+def display_image_preview(sku: str):
+    """Display preview of already approved images."""
+    output_dir = Path("output/imagenes_aprobadas")
+    
+    cols = st.columns(5)
+
+    # SKU_1, SKU_2, SKU_3, SKU_4, SKU_mini
+    variants = ["sku_1", "sku_2", "sku_3", "sku_4", "mini"]
+    for idx, variant in enumerate(variants):
+        with cols[idx]:
+            if variant == 'mini':
+                image_path = output_dir / f"{sku}_mini.jpg"
+                label = 'mini'
+            else:
+                image_path = output_dir / f"{sku}_{variant[-1]}.jpg"
+                label = variant[-1]
+
+            if image_path.exists():
+                st.image(str(image_path), use_column_width=True, caption=f"Imagen: {label}")
+                if st.button(f"🗑️ Eliminar {label}", key=f"delete_{variant}"):
+                    image_path.unlink()
+                    st.session_state.storage.sync_estado_with_files([sku])
+                    st.session_state.audit.record("delete_image", sku, {"variant": variant, "file": image_path.name})
+                    st.experimental_rerun()
+            else:
+                st.info(f"No hay imagen {label}")
+
+
+def render_preview_controls():
+    """Render preview controls when `st.session_state.current_preview` is set."""
+    preview = st.session_state.current_preview
+    if not preview:
+        return
+
+    st.subheader("🔧 Ajustes de previsualización antes de guardar")
+    pil = preview['pil']
+    sku = preview['sku']
+    variant = preview['variant']
+
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        scale = st.slider("Escala del producto", 0.65, 0.95, float(preview.get('scale', DEFAULT_PRODUCT_SCALE)), step=0.01, key='scale_slider')
+        offset_x = st.number_input("Offset X (px)", min_value=-500, max_value=500, value=int(preview.get('offset_x', 0)), step=1, key='offset_x')
+        offset_y = st.number_input("Offset Y (px)", min_value=-500, max_value=500, value=int(preview.get('offset_y', 0)), step=1, key='offset_y')
+
+    # Update session state
+    st.session_state.current_preview['scale'] = scale
+    st.session_state.current_preview['offset_x'] = offset_x
+    st.session_state.current_preview['offset_y'] = offset_y
+
+    # Render preview image bytes
+    preview_bytes = st.session_state.processor.render_preview_bytes(pil, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y)
+    if preview_bytes:
+        st.image(preview_bytes, use_column_width=True)
+
+    # Save buttons
+    col_a, col_b = st.columns(2)
+    with col_a:
+        if st.button(f"Guardar como {variant[-1]}", key=f"save_preview_{variant}"):
+            output_dir = Path("output/imagenes_aprobadas")
+            output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
+            if output_path.exists():
+                st.warning(f"El archivo {output_path.name} ya existe.")
+                c_yes, c_no = st.columns(2)
+                if c_yes.button("Sobrescribir", key=f"overwrite_{variant}"):
+                    success = st.session_state.processor.process_and_save(
+                        pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
+                    )
+                    if success:
+                        if variant == 'sku_1':
+                            mini_path = output_dir / f"{sku}_mini.jpg"
+                            st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y)
+                        st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
+                        st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": True})
+                        st.success(f"✅ Imagen guardada: {output_path.name}")
+                        st.session_state.current_preview = None
+                        st.experimental_rerun()
+                if c_no.button("Cancelar", key=f"cancel_overwrite_{variant}"):
+                    st.info("Operación cancelada.")
+            else:
+                success = st.session_state.processor.process_and_save(
+                    pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
+                )
+                if success:
+                    if variant == 'sku_1':
+                        mini_path = output_dir / f"{sku}_mini.jpg"
+                        st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y)
+                    st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
+                    st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": False})
+                    st.success(f"✅ Imagen guardada: {output_path.name}")
+                    st.session_state.current_preview = None
+                    st.experimental_rerun()
+    with col_b:
+        if st.button("Cancelar", key='cancel_preview'):
+            st.session_state.current_preview = None
+            st.experimental_rerun()
+
+
+# ============ SIDEBAR ============
+def render_sidebar():
+    """Render sidebar with product list."""
+    st.sidebar.title("Productos")
+
+    with st.sidebar.expander("Google Sheets"):
+        write_configured = bool(
+            os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+            and os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        )
+        public_configured = bool(
+            os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+            and os.getenv("OUTPUT_WORKSHEET_GID")
+        )
+        st.caption(
+            "Lectura y escritura configuradas"
+            if write_configured
+            else "Lectura pública configurada; escritura deshabilitada"
+            if public_configured
+            else "Modo CSV local"
+        )
+        if st.button("Sincronizar output_csv", disabled=not (write_configured or public_configured)):
+            try:
+                if write_configured:
+                    gateway = GoogleSheetsGateway(
+                        os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
+                        os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
+                    )
+                    rows = gateway.replace_local_catalog(
+                        os.getenv("OUTPUT_WORKSHEET", "output_csv"),
+                        os.getenv("PRODUCTOS_FILE", "productos.csv"),
+                    )
+                else:
+                    rows = download_public_worksheet(
+                        os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
+                        os.environ["OUTPUT_WORKSHEET_GID"],
+                        os.getenv("PRODUCTOS_FILE", "productos.csv"),
+                    )
+                st.session_state.loader.reload()
+                st.session_state.database.sync_products(
+                    st.session_state.loader.get_all_products()
+                )
+                st.session_state.database.audit("sheets_sync", details={"rows": rows})
+                st.success(f"{rows} productos sincronizados")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"No se pudo sincronizar: {exc}")
+
+    st.sidebar.markdown("**Filtrar por estado**")
+    filter_opt = st.sidebar.radio(
+        "",
+        options=[
+            "Cola de trabajo",
+            "Todos",
+            "Pendientes",
+            "Parcial",
+            "Imagenes generadas",
+            "Listo FileZilla",
+            "Subido FileZilla",
+            "Actualizado output_csv",
+            "Mapeado data_map_1",
+            "Con error",
+        ],
+        index=0,
+    )
+
+    search_q = st.sidebar.text_input("Buscar SKU o nombre", value="", key='sidebar_search')
+    all_products = st.session_state.loader.get_all_products()
+    work_queue_skus = {product["SKU"] for product in st.session_state.loader.get_work_queue()}
+
+    def matches_search(p: dict, q: str) -> bool:
+        if not q:
+            return True
+        ql = q.lower()
+        return ql in p.get('SKU', '').lower() or ql in p.get('PRODUCTO', '').lower()
+
+    display_products = []
+    for p in all_products:
+        sku = p['SKU']
+        prod_status = get_product_status(sku)
+        estado = prod_status["estado"]
+        status = prod_status["status"]
+
+        if filter_opt == 'Cola de trabajo':
+            ok = sku in work_queue_skus
+        elif filter_opt == 'Todos':
+            ok = True
+        elif filter_opt == 'Pendientes':
+            ok = (status == 'pendiente')
+        elif filter_opt == 'Parcial':
+            ok = (status == 'parcial')
+        elif filter_opt == 'Imagenes generadas':
+            ok = (status == 'imagenes_generadas')
+        elif filter_opt == 'Listo FileZilla':
+            ok = (status == 'listo_filezilla')
+        elif filter_opt == 'Subido FileZilla':
+            ok = (status == 'subido_filezilla')
+        elif filter_opt == 'Actualizado output_csv':
+            ok = (status == 'actualizado_output_csv')
+        elif filter_opt == 'Mapeado data_map_1':
+            ok = (status == 'mapeado_data_map_1')
+        elif filter_opt == 'Con error':
+            ok = (status == 'error')
+        else:
+            ok = True
+
+        if ok and matches_search(p, search_q):
+            display_products.append((p, estado))
+
+    st.sidebar.write(f"**Resultados: {len(display_products)}**")
+
+    for p, estado in display_products:
+        sku = p['SKU']
+        name = p['PRODUCTO']
+        visible_status = effective_status(estado.get('status', 'pendiente'), estado.get('workflow_status', ''))
+        badge = {
+            "pendiente": "",
+            "parcial": "[P] ",
+            "imagenes_generadas": "[IMG] ",
+            "listo_filezilla": "[LISTO] ",
+            "subido_filezilla": "[SUBIDO] ",
+            "actualizado_output_csv": "[CSV] ",
+            "mapeado_data_map_1": "[MAP] ",
+            "error": "[ERROR] ",
+        }.get(visible_status, "")
+        label = f"{badge}{sku} - {name[:42]}"
+        if st.sidebar.button(label, key=f"sid_{sku}", use_container_width=True):
+            st.session_state.selected_sku = sku
+            st.experimental_rerun()
+
+
+# ============ CONTENIDO PRINCIPAL ============
+def render_main_content():
+    """Render main content area."""
+    if st.session_state.selected_sku is None:
+        st.info("👈 Seleccioná un producto de la lista lateral")
+        return
+    
+    sku = st.session_state.selected_sku
+    prod_status = get_product_status(sku)
+    
+    if prod_status["product"] is None:
+        st.error(f"Producto no encontrado: {sku}")
+        return
+    
+    product = prod_status["product"]
+    
+    # ============ Encabezado ============
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        st.title(f"🖼️ {product['PRODUCTO']}")
+        st.write(f"**SKU:** {product['SKU']}")
+        # Editable temporary BUSQUEDA (not changing CSV unless saved)
+        temp_busqueda_key = f"busqueda_edit_{sku}"
+        if temp_busqueda_key not in st.session_state:
+            st.session_state[temp_busqueda_key] = product.get('BUSQUEDA', '')
+
+        st.text_input("Búsqueda (editable)", value=st.session_state[temp_busqueda_key], key=temp_busqueda_key)
+    
+    with col2:
+        status_labels = {
+            "imagenes_generadas": ("OK", "Imagenes generadas"),
+            "listo_filezilla": ("OK", "Listo FileZilla"),
+            "subido_filezilla": ("OK", "Subido FileZilla"),
+            "actualizado_output_csv": ("OK", "Actualizado output_csv"),
+            "mapeado_data_map_1": ("OK", "Mapeado data_map_1"),
+            "parcial": ("P", "Parcial"),
+            "pendiente": ("...", "Pendiente"),
+            "error": ("!", "Error"),
+        }
+        status_emoji, status_text = status_labels.get(prod_status["status"], ("...", "Pendiente"))
+        st.metric("Estado", f"{status_emoji} {status_text}")
+        st.caption(f"Imagenes: {prod_status['image_status']}")
+    
+    st.divider()
+
+    # Action buttons for product-level operations
+    action_col1, action_col2, action_col3, action_col4 = st.columns([1,1,1,1])
+    with action_col1:
+        if st.button("💾 Guardar producto", use_container_width=True):
+            estado = st.session_state.storage.get_product_estado(sku)
+            estado['BUSQUEDA'] = st.session_state.get(temp_busqueda_key, product.get('BUSQUEDA', ''))
+            st.session_state.storage.update_product_estado(sku, estado)
+            # Persist candidatos if present
+            if st.session_state.search_results:
+                st.session_state.storage.save_candidatos_for_sku(sku, st.session_state.search_results)
+            st.session_state.audit.record("save_product", sku, {"search": estado.get("BUSQUEDA", "")})
+            st.success("✅ Producto guardado")
+
+    with action_col2:
+        if st.button("Listo FileZilla", use_container_width=True, disabled=prod_status["image_status"] != "imagenes_generadas"):
+            estado = st.session_state.storage.get_product_estado(sku)
+            estado['workflow_status'] = 'listo_filezilla'
+            st.session_state.storage.update_product_estado(sku, estado)
+            st.session_state.audit.record("mark_ready_filezilla", sku)
+            st.success("Producto listo para subir por FileZilla")
+
+    with action_col3:
+        if st.button("Confirmar subido", use_container_width=True, disabled=prod_status["status"] not in {"listo_filezilla", "subido_filezilla"}):
+            estado = st.session_state.storage.get_product_estado(sku)
+            estado['workflow_status'] = 'subido_filezilla'
+            estado['filezilla_uploaded'] = True
+            st.session_state.storage.update_product_estado(sku, estado)
+            st.session_state.audit.record("mark_uploaded_filezilla", sku)
+            st.success("Subida manual confirmada")
+
+    with action_col4:
+        if st.button("Marcar error", use_container_width=True):
+            estado = st.session_state.storage.get_product_estado(sku)
+            estado['workflow_status'] = 'error'
+            st.session_state.storage.update_product_estado(sku, estado)
+            st.session_state.audit.record("mark_error", sku)
+            st.error("Producto marcado con error")
+    
+    # ============ Secciones de Carga ============
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "🔍 Buscar online",
+        "📤 Subir archivo",
+        "🔗 Pegar URL",
+        "👁️ Previsualización"
+    ])
+    
+    # --- Tab 1: Buscar Online ---
+    with tab1:
+        st.subheader("Buscar imágenes con DuckDuckGo")
+        search_term = st.text_input(
+            "Término de búsqueda",
+            value=product['BUSQUEDA'],
+            key="search_input"
+        )
+
+        # Selector de profundidad
+        depth_label = st.radio("Profundidad de búsqueda", options=['Búsqueda rápida', 'Búsqueda amplia', 'Búsqueda profunda'], index=0, horizontal=True)
+        depth_map = {'Búsqueda rápida': 1, 'Búsqueda amplia': 3, 'Búsqueda profunda': 5}
+        depth = depth_map.get(depth_label, 1)
+
+        col1, col2 = st.columns([3, 1])
+        
+        with col1:
+            if st.button("🔍 Buscar imágenes", use_container_width=True):
+                with st.spinner("Buscando imágenes..."):
+                    # Verificar cachÃ© solo para exact term + depth
+                    cache_key = f"{search_term}|depth={depth}"
+                    cached = st.session_state.storage.get_cached_images(cache_key)
+
+                    if cached:
+                        st.session_state.search_results = cached
+                        st.info(f"📦 Resultados del caché ({len(cached)} imágenes)")
+                    else:
+                        # Buscar en DDG con la profundidad elegida
+                        results = st.session_state.searcher.search_product_images(
+                            product['PRODUCTO'],
+                            search_term,
+                            depth=depth
+                        )
+
+                        if results:
+                            st.session_state.storage.cache_search_results(cache_key, results)
+                            st.session_state.storage.save_candidatos_for_sku(sku, results)
+                            st.session_state.search_results = results
+                            st.success(f"✅ Encontradas {len(results)} imágenes")
+                        else:
+                            st.warning("No se encontraron imágenes")
+        
+        with col2:
+            if st.button("🔄 Limpiar", use_container_width=True):
+                st.session_state.search_results = []
+                st.rerun()
+        
+        # --- Mostrar resultados ---
+        if st.session_state.search_results:
+            st.subheader(f"Candidatos ({len(st.session_state.search_results)})")
+            
+            # Grid de imÃ¡genes
+            cols_per_row = 4
+            results = st.session_state.search_results
+            
+            for i in range(0, len(results), cols_per_row):
+                cols = st.columns(cols_per_row)
+                
+                for col_idx, col in enumerate(cols):
+                    result_idx = i + col_idx
+                    if result_idx >= len(results):
+                        break
+                    
+                    result = results[result_idx]
+                    
+                    with col:
+                        try:
+                            # Mostrar thumbnail
+                            st.image(result['image_url'], use_column_width=True)
+                            
+                            st.caption(f"📌 {result['title'][:50]}")
+                            st.caption(f"Fuente: {result.get('source', '')}")
+                            st.caption(f"Score: {result.get('score', 0)}")
+
+                            # URL and actions
+                            url = result.get('image_url') or result.get('url') or ''
+                            if url:
+                                st.markdown(f"[Abrir fuente]({result.get('source_url', url)})", unsafe_allow_html=True)
+                                # Copy URL button via components
+                                safe_url = json.dumps(url)
+                                copy_html = f'''<button onclick="navigator.clipboard.writeText({safe_url});">Copiar URL</button>'''
+                                components.html(copy_html, height=40)
+                                st.text_input("URL", value=url, key=f"url_input_{result_idx}")
+                            
+                            # Botones de acciÃ³n
+                            col1, col2, col3, col4 = st.columns([1,1,1,1])
+                            
+                            for btn_col, variant in zip([col1, col2, col3, col4], ["sku_1", "sku_2", "sku_3", "sku_4"]):
+                                with btn_col:
+                                    if st.button(f"Usar como {variant[-1]}", key=f"img_{result_idx}_{variant}", use_container_width=True):
+                                        ok = download_and_process_image(url, sku, variant)
+                                        if not ok:
+                                            st.warning("No se pudo preparar la previsualización")
+                                        else:
+                                            st.experimental_rerun()
+
+                        except Exception as e:
+                            st.warning(f"Error mostrando imagen: {str(e)[:50]}")
+
+        # If we have a current preview, render controls
+        if st.session_state.current_preview:
+            st.divider()
+            render_preview_controls()
+
+        # --- ImÃ¡genes elegidas ---
+        st.divider()
+        st.subheader("Imágenes elegidas")
+        display_image_preview(sku)
+    
+    # --- Tab 2: Subir Archivo ---
+    with tab2:
+        st.subheader("Subir imagen desde tu PC")
+        
+        uploaded_file = st.file_uploader(
+            "Selecciona una imagen",
+            type=["jpg", "jpeg", "png", "webp"],
+            key="file_uploader"
+        )
+        
+        if uploaded_file:
+            from PIL import Image
+
+            image = Image.open(uploaded_file)
+            st.image(image, caption="Imagen seleccionada", use_column_width=True)
+
+            # Prepare preview state for uploaded image
+            upload_variant = st.radio("Guardar como", ["sku_1", "sku_2", "sku_3", "sku_4"], horizontal=True, key="upload_variant")
+            col_p, col_action = st.columns([3, 1])
+            with col_action:
+                if st.button("Preparar previsualización", key='prepare_upload'):
+                    st.session_state.current_preview = {
+                        'pil': image,
+                        'sku': sku,
+                        'variant': upload_variant,
+                        'source_url': 'uploaded',
+                        'scale': DEFAULT_PRODUCT_SCALE,
+                        'offset_x': 0,
+                        'offset_y': 0
+                    }
+                    st.experimental_rerun()
+
+            if st.session_state.current_preview:
+                render_preview_controls()
+    
+    # --- Tab 3: Pegar URL ---
+    with tab3:
+        st.subheader("Descargar desde URL")
+        
+        url_input = st.text_input("Pega la URL de la imagen", placeholder="https://...")
+        
+        if url_input:
+            col1, col2, col3, col4 = st.columns(4)
+            
+            for btn_col, variant in zip([col1, col2, col3, col4], ["sku_1", "sku_2", "sku_3", "sku_4"]):
+                with btn_col:
+                    if st.button(f"Descargar como {variant[-1]}", key=f"url_{variant}", use_container_width=True):
+                        ok = download_and_process_image(url_input, sku, variant)
+                        if ok:
+                            st.experimental_rerun()
+    
+    # --- Tab 4: PrevisualizaciÃ³n ---
+    with tab4:
+        st.subheader("Imágenes aprobadas para este SKU")
+        display_image_preview(sku)
+        st.markdown("**Archivos requeridos para pasar a FileZilla**")
+        req_col1, req_col2 = st.columns(2)
+        req_col1.write(f"Imagen principal: {'OK' if prod_status['inventory'].get('sku_1') else 'Falta'}")
+        req_col2.write(f"Miniatura: {'OK' if prod_status['inventory'].get('mini') else 'Falta'}")
+
+        if st.button("Abrir carpeta de imagenes", use_container_width=True):
+            images_path = Path("output/imagenes_aprobadas").resolve()
+            try:
+                os.startfile(images_path)
+            except Exception as exc:
+                st.error(f"No se pudo abrir la carpeta: {exc}")
+
+
+def generate_pendientes_csv():
+    """Generate CSV with pending products."""
+    pendientes = get_products_by_status("pendiente")
+    
+    if not pendientes:
+        return None
+    
+    df = pd.DataFrame(pendientes)
+    
+    # Guardar a archivo
+    output_path = Path("output/pendientes.csv")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output_path, index=False)
+    
+    return df
+
+
+def get_exportable_products() -> list:
+    """Products confirmed as uploaded and ready to update spreadsheet data."""
+    products = []
+    for product in st.session_state.loader.get_all_products():
+        status = get_product_status(product["SKU"])
+        if status["status"] in {"subido_filezilla", "actualizado_output_csv", "mapeado_data_map_1"}:
+            products.append(product)
+    return products
+
+
+def generate_spreadsheet_exports():
+    """Generate CSV files for output_csv and data_map_1 manual review/import."""
+    products = get_exportable_products()
+    if not products:
+        return None, None
+
+    estados = st.session_state.storage.load_estado()
+    output_df = export_output_csv_updates(
+        products,
+        estados,
+        Path("output/output_csv_updates.csv"),
+    )
+    data_map_df = export_data_map_1(
+        products,
+        estados,
+        Path("output/data_map_1_ready.csv"),
+    )
+    st.session_state.audit.record("generate_spreadsheet_exports", details={"rows": len(products)})
+    return output_df, data_map_df
+
+
+SHEET_ALIASES = {
+    "sku": ["SKU"],
+    "Miniatura": ["Miniatura", "Miniatura (300X300)"],
+    "Imagen 1": ["Imagen 1", "Foto 1", "Foto 1 (1200x1200)"],
+    "Imagen 2": ["Imagen 2", "Foto 2"],
+    "Imagen 3": ["Imagen 3", "Foto 3"],
+    "Imagen 4": ["Imagen 4", "Foto 4"],
+}
+
+
+def render_sheets_write_panel():
+    """Preview exact cell writes; writing remains impossible before FileZilla confirmation."""
+    if not (
+        os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+        and os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    ):
+        return
+    with st.expander("Actualizar Google Sheets (con vista previa)"):
+        products = get_exportable_products()
+        st.caption(
+            f"{len(products)} productos confirmados como subidos por FileZilla."
+        )
+        if st.button("Preparar vista previa", disabled=not products):
+            estados = st.session_state.storage.load_estado()
+            updates = []
+            for product in products:
+                state = estados.get(product["SKU"], {})
+                updates.append(
+                    {
+                        "SKU": product["SKU"],
+                        "Miniatura": state.get("mini") or "",
+                        "Imagen 1": state.get("sku_1") or "",
+                        "Imagen 2": state.get("sku_2") or "",
+                        "Imagen 3": state.get("sku_3") or "",
+                        "Imagen 4": state.get("sku_4") or "",
+                    }
+                )
+            try:
+                gateway = GoogleSheetsGateway(
+                    os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
+                    os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
+                )
+                st.session_state.sheet_gateway = gateway
+                st.session_state.sheet_changes = gateway.preview_changes(
+                    os.getenv("OUTPUT_WORKSHEET", "output_csv"),
+                    updates,
+                    SHEET_ALIASES,
+                )
+            except Exception as exc:
+                st.error(f"No se pudo crear la vista previa: {exc}")
+
+        changes = st.session_state.get("sheet_changes", [])
+        if changes:
+            st.dataframe(
+                pd.DataFrame([change.__dict__ for change in changes]),
+                use_container_width=True,
+            )
+            overwrite = st.checkbox(
+                "Confirmo que deseo sobrescribir celdas que ya tengan contenido"
+            )
+            if st.button("Aplicar cambios mostrados"):
+                try:
+                    count = st.session_state.sheet_gateway.apply_changes(
+                        changes, allow_overwrite=overwrite
+                    )
+                    st.session_state.database.audit(
+                        "sheets_apply", details={"cells": count}
+                    )
+                    for product in products:
+                        estado = st.session_state.storage.get_product_estado(product["SKU"])
+                        estado["workflow_status"] = "actualizado_output_csv"
+                        estado["output_csv_updated"] = True
+                        st.session_state.storage.update_product_estado(product["SKU"], estado)
+                    st.success(f"{count} celdas actualizadas")
+                    st.session_state.sheet_changes = []
+                except SheetsConflictError as exc:
+                    st.error(f"Conflicto: {exc}")
+                except Exception as exc:
+                    st.error(f"No se pudo escribir: {exc}")
+
+
+# ============ MAIN ============
+def main():
+    """Main application function."""
+    init_session_state()
+    all_products = st.session_state.loader.get_all_products()
+    st.session_state.storage.sync_estado_with_files([p['SKU'] for p in all_products])
+    
+    # Render sidebar
+    render_sidebar()
+    
+    # Render main content
+    render_main_content()
+    
+    # ============ Footer con EstadÃ­sticas ============
+    st.divider()
+    
+    imagenes_generadas = get_products_by_status("imagenes_generadas")
+    parciales = get_products_by_status("parcial")
+    pendientes = get_products_by_status("pendiente")
+    exportables = get_exportable_products()
+    total_products = max(len(all_products), 1)
+    
+    col1, col2, col3, col4, col5 = st.columns(5)
+    
+    with col1:
+        st.metric("Total Productos", len(all_products))
+    
+    with col2:
+        st.metric("Imagenes generadas", len(imagenes_generadas), f"{len(imagenes_generadas)*100//total_products}%")
+    
+    with col3:
+        st.metric("🟡 Parciales", len(parciales), f"{len(parciales)*100//total_products}%")
+    
+    with col4:
+        st.metric("⏳ Pendientes", len(pendientes), f"{len(pendientes)*100//total_products}%")
+    
+    with col5:
+        st.metric("Listos para Sheets", len(exportables))
+
+    export_col1, export_col2 = st.columns(2)
+    with export_col1:
+        if st.button("Generar pendientes.csv"):
+            df = generate_pendientes_csv()
+            if df is not None:
+                st.success(f"✅ CSV generado con {len(df)} productos pendientes")
+            else:
+                st.info("No hay productos pendientes")
+    with export_col2:
+        if st.button("Generar CSV para output_csv y data_map_1"):
+            output_df, data_map_df = generate_spreadsheet_exports()
+            if output_df is None:
+                st.warning("No hay productos confirmados como subidos por FileZilla")
+            else:
+                st.success(f"Exports generados con {len(output_df)} productos")
+
+    with st.expander("Historial reciente"):
+        events = st.session_state.audit.tail(25)
+        if not events:
+            st.caption("Todavia no hay acciones registradas.")
+        else:
+            st.dataframe(pd.DataFrame(events), use_container_width=True)
+
+    render_sheets_write_panel()
+
+
+if __name__ == "__main__":
+    main()
+

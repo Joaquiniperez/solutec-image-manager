@@ -1,0 +1,14 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.log
+data/*.db*
+data/*.json
+data/*.jsonl
+output/*
+!output/.gitkeep
+service-account*.json
+credentials*.json
+productos.csv
