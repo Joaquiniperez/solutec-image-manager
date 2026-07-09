@@ -53,6 +53,23 @@ def init_session_state():
     products_file = os.getenv("PRODUCTOS_FILE", "productos.csv")
     approved_images_dir = str(Path(output_dir) / "imagenes_aprobadas")
 
+    # A fresh desktop installation starts ready to use: obtain the public
+    # output_csv snapshot before creating the product loader.
+    if (
+        not Path(products_file).exists()
+        and os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+        and os.getenv("OUTPUT_WORKSHEET_GID")
+    ):
+        try:
+            download_public_worksheet(
+                os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
+                os.environ["OUTPUT_WORKSHEET_GID"],
+                products_file,
+            )
+        except Exception:
+            # The sidebar exposes a retry with a clear operator-facing error.
+            pass
+
     if 'storage' not in st.session_state:
         st.session_state.storage = StorageManager(
             data_dir=data_dir,

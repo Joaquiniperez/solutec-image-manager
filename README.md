@@ -39,6 +39,21 @@ Si el ecommerce exige `1200x1200`, se puede cambiar `CANVAS_SIZE=1200` en `.env`
 
 ## Instalacion en Windows
 
+### Instalador recomendado
+
+Ejecutar `SolutecImageManager-Setup-1.0.0.exe`. No requiere Python. Crea un
+acceso directo y guarda los archivos de trabajo en:
+
+```text
+%LOCALAPPDATA%\SolutecImageManager
+```
+
+Al abrirse por primera vez descarga automáticamente la hoja pública
+`output_csv`. La escritura en Sheets continúa deshabilitada hasta configurar
+una cuenta de servicio.
+
+### Instalación para desarrollo
+
 1. Instalar Python 3.11 o superior.
 2. Abrir PowerShell en la carpeta del proyecto.
 3. Crear entorno virtual:
@@ -147,6 +162,16 @@ data/audit_log.jsonl
 python -m pytest
 python test_app.py
 ```
+
+## Construir el instalador
+
+Requiere Python e Inno Setup 6:
+
+```powershell
+.\build_installer.ps1
+```
+
+El resultado queda en `release\SolutecImageManager-Setup-1.0.0.exe`.
 
 ## Problemas comunes
 

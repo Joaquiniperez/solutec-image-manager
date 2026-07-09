@@ -12,3 +12,7 @@ output/*
 service-account*.json
 credentials*.json
 productos.csv
+build/
+dist/
+release/
+*.spec.bak
