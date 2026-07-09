@@ -2,6 +2,9 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 'Python 3.11+ requerido')"
+python -m pytest -q
+python scripts\smoke_pipeline.py
 python -m pip install --upgrade pyinstaller
 python -m PyInstaller --noconfirm --clean solutec_image_manager.spec
 
@@ -16,5 +19,4 @@ if (-not $Iscc) {
 
 & $Iscc "installer\SolutecImageManager.iss"
 Write-Host ""
-Write-Host "Instalador creado en release\SolutecImageManager-Setup-1.0.0.exe"
-
+Write-Host "Instalador creado en release\SolutecImageManager-Setup-1.1.0.exe"

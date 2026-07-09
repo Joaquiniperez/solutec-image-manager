@@ -1,5 +1,5 @@
 #define MyAppName "Solutec Image Manager"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Solutec"
 #define MyAppExeName "SolutecImageManager.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={localappdata}\Programs\SolutecImageManager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=SolutecImageManager-Setup-1.0.0
+OutputBaseFilename=SolutecImageManager-Setup-1.1.0
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -32,4 +32,3 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Gr
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent
-

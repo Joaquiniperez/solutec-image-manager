@@ -7,39 +7,64 @@ This module produces RGB JPEGs on white background, with configurable scale and 
 import io
 from pathlib import Path
 from typing import Optional, Tuple
-from PIL import Image
+from PIL import Image, ImageOps
 import requests
+import logging
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # Default scale used for product area (fraction of canvas). UI provides 0.65-0.95 slider.
 PRODUCT_SCALE = 0.82
+Image.MAX_IMAGE_PIXELS = 80_000_000
+logger = logging.getLogger(__name__)
 
 
 class ImageProcessor:
     """Handles image downloading, preview rendering and final processing for ecommerce images."""
 
-    def __init__(self, canvas_size: int = 1000, mini_size: int = 300, min_image_size: int = 300, product_scale: float = PRODUCT_SCALE):
+    def __init__(self, canvas_size: int = 1000, mini_size: int = 300, min_image_size: int = 300, product_scale: float = PRODUCT_SCALE, max_download_bytes: int = 20_000_000, image_quality: int = 92):
         self.canvas_size = canvas_size
         self.mini_size = mini_size
         self.min_image_size = min_image_size
         self.product_scale = product_scale
+        self.max_download_bytes = max_download_bytes
+        self.image_quality = max(1, min(100, int(image_quality)))
+        retry = Retry(
+            total=3,
+            backoff_factor=0.5,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+        )
+        self.session = requests.Session()
+        self.session.mount("https://", HTTPAdapter(max_retries=retry))
 
     def download_image(self, url: str, timeout: int = 10) -> Optional[Image.Image]:
         try:
             headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
             }
-            response = requests.get(url, timeout=timeout, headers=headers, stream=True)
+            if not str(url).lower().startswith(("http://", "https://")):
+                return None
+            response = self.session.get(url, timeout=(5, timeout), headers=headers, stream=True)
             response.raise_for_status()
 
             content_type = response.headers.get('content-type', '').lower()
             if not any(img_type in content_type for img_type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']):
                 return None
 
-            img = Image.open(io.BytesIO(response.content))
+            declared = int(response.headers.get("content-length") or 0)
+            if declared > self.max_download_bytes:
+                return None
+            payload = bytearray()
+            for chunk in response.iter_content(64 * 1024):
+                payload.extend(chunk)
+                if len(payload) > self.max_download_bytes:
+                    return None
+            img = Image.open(io.BytesIO(payload))
             img.load()
-            return img
+            return ImageOps.exif_transpose(img)
         except Exception as e:
-            print(f"Error downloading image from {url}: {e}")
+            logger.warning("Image download failed for %s: %s", url, e)
             return None
 
     def validate_image_size(self, image: Image.Image) -> Tuple[bool, str]:
@@ -83,7 +108,7 @@ class ImageProcessor:
         if scale > max_scale:
             scale = max_scale
 
-        image = self.convert_to_rgb(image)
+        image = self.convert_to_rgb(ImageOps.exif_transpose(image))
 
         # Determine target area size
         target_side = int(canvas_size * scale)
@@ -107,10 +132,10 @@ class ImageProcessor:
         try:
             processed = self.create_ecommerce_canvas(image, canvas_size, scale, offset_x, offset_y)
             buf = io.BytesIO()
-            processed.save(buf, format='JPEG', quality=95)
+            processed.save(buf, format='JPEG', quality=self.image_quality)
             return buf.getvalue()
         except Exception as e:
-            print(f"Error rendering preview: {e}")
+            logger.exception("Preview rendering failed")
             return b''
 
     def process_and_save(self, image: Image.Image, output_path: Path, canvas_size: int, scale: float = None, offset_x: int = 0, offset_y: int = 0) -> bool:
@@ -118,39 +143,45 @@ class ImageProcessor:
         try:
             is_valid, message = self.validate_image_size(image)
             if not is_valid:
-                print(f"Image validation failed: {message}")
+                logger.warning("Image validation failed: %s", message)
                 return False
 
             processed = self.create_ecommerce_canvas(image, canvas_size, scale, offset_x, offset_y)
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            processed.save(output_path, 'JPEG', quality=95)
+            temporary = output_path.with_suffix(".tmp")
+            processed.save(temporary, 'JPEG', quality=self.image_quality)
+            temporary.replace(output_path)
             return True
         except Exception as e:
-            print(f"Error processing image: {e}")
+            logger.exception("Image processing failed")
             return False
 
     def create_mini_from_main(self, main_image_path: Path, mini_path: Path, scale: float = None, offset_x: int = 0, offset_y: int = 0) -> bool:
         try:
             if not main_image_path.exists():
-                print(f"Main image not found: {main_image_path}")
+                logger.warning("Main image not found: %s", main_image_path)
                 return False
-            img = Image.open(main_image_path)
+            img = ImageOps.exif_transpose(Image.open(main_image_path))
             img = self.convert_to_rgb(img)
-
-            # Re-use create_ecommerce_canvas but target mini_size
-            processed = self.create_ecommerce_canvas(img, self.mini_size, scale or self.product_scale, offset_x, offset_y)
+            # The main file already contains the final composition and white
+            # margins. Resize it directly to avoid applying the scale twice.
+            processed = img.resize(
+                (self.mini_size, self.mini_size), Image.Resampling.LANCZOS
+            )
             mini_path.parent.mkdir(parents=True, exist_ok=True)
-            processed.save(mini_path, 'JPEG', quality=95)
+            temporary = mini_path.with_suffix(".tmp")
+            processed.save(temporary, 'JPEG', quality=self.image_quality)
+            temporary.replace(mini_path)
             return True
         except Exception as e:
-            print(f"Error creating mini image: {e}")
+            logger.exception("Thumbnail creation failed")
             return False
 
     def load_image_for_preview(self, image_path: Path) -> Optional[Image.Image]:
         try:
             if not image_path.exists():
                 return None
-            return Image.open(image_path)
+            return ImageOps.exif_transpose(Image.open(image_path))
         except Exception as e:
-            print(f"Error loading image for preview: {e}")
+            logger.warning("Image preview load failed for %s: %s", image_path, e)
             return None

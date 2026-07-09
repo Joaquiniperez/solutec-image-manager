@@ -8,12 +8,15 @@ from pathlib import Path
 from dotenv import load_dotenv
 import pandas as pd
 import json
+import logging
+from logging.handlers import RotatingFileHandler
+import platform
+import subprocess
 
 # Agregar src al path para importar mÃ³dulos
 sys.path.insert(0, str(Path(__file__).parent))
 
 from src.storage import StorageManager
-from src.audit import AuditLogger
 from src.image_processing import ImageProcessor
 from src.search_ddg import DDGImageSearcher
 from src.product_loader import ProductLoader
@@ -22,6 +25,21 @@ from src.google_sheets import (
     GoogleSheetsGateway,
     SheetsConflictError,
     download_public_worksheet,
+)
+from src.google_drive import (
+    DriveAccessError,
+    DriveConfigurationError,
+    GoogleDriveGateway,
+)
+from config import (
+    CANVAS_SIZE,
+    MINI_SIZE,
+    MIN_IMAGE_SIZE,
+    IMAGE_QUALITY,
+    get_data_dir,
+    get_images_dir,
+    get_output_dir,
+    get_productos_path,
 )
 from src.workflow import (
     effective_status,
@@ -44,14 +62,37 @@ st.set_page_config(
 
 # ============ InicializaciÃ³n de Estado ============
 DEFAULT_PRODUCT_SCALE = 0.82
+logger = logging.getLogger("solutec")
+
+
+@st.cache_data(ttl=90, show_spinner=False)
+def cached_drive_files(credentials_file: str, folder_id: str):
+    return GoogleDriveGateway(credentials_file, folder_id).list_images()
 
 
 def init_session_state():
     """Initialize Streamlit session state variables."""
-    data_dir = os.getenv("DATA_DIR", "data")
-    output_dir = os.getenv("OUTPUT_DIR", "output")
-    products_file = os.getenv("PRODUCTOS_FILE", "productos.csv")
-    approved_images_dir = str(Path(output_dir) / "imagenes_aprobadas")
+    data_dir = get_data_dir()
+    output_dir = get_output_dir()
+    products_file = get_productos_path()
+    approved_images_dir = get_images_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if not logger.handlers:
+        handler = RotatingFileHandler(
+            data_dir / "application.log",
+            maxBytes=2_000_000,
+            backupCount=5,
+            encoding="utf-8",
+        )
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+        )
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        logging.getLogger().addHandler(handler)
+        logging.getLogger().setLevel(logging.INFO)
 
     # A fresh desktop installation starts ready to use: obtain the public
     # output_csv snapshot before creating the product loader.
@@ -64,36 +105,37 @@ def init_session_state():
             download_public_worksheet(
                 os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
                 os.environ["OUTPUT_WORKSHEET_GID"],
-                products_file,
+                str(products_file),
             )
-        except Exception:
-            # The sidebar exposes a retry with a clear operator-facing error.
-            pass
+        except Exception as exc:
+            logger.exception("Initial Google Sheets synchronization failed")
+            st.session_state["startup_sync_error"] = str(exc)
 
     if 'storage' not in st.session_state:
         st.session_state.storage = StorageManager(
-            data_dir=data_dir,
-            approved_images_dir=approved_images_dir
+            data_dir=str(data_dir),
+            approved_images_dir=str(approved_images_dir)
         )
 
     if 'database' not in st.session_state:
-        st.session_state.database = Database(str(Path(data_dir) / "solutec.db"))
+        st.session_state.database = st.session_state.storage.database
     
     if 'audit' not in st.session_state:
-        st.session_state.audit = AuditLogger(log_path=str(Path(data_dir) / "audit_log.jsonl"))
+        st.session_state.audit = st.session_state.database
     
     if 'processor' not in st.session_state:
         st.session_state.processor = ImageProcessor(
-            canvas_size=1000,
-            mini_size=300,
-            min_image_size=300
+            canvas_size=CANVAS_SIZE,
+            mini_size=MINI_SIZE,
+            min_image_size=MIN_IMAGE_SIZE,
+            image_quality=IMAGE_QUALITY,
         )
     
     if 'searcher' not in st.session_state:
         st.session_state.searcher = DDGImageSearcher(max_results=20)
     
     if 'loader' not in st.session_state:
-        st.session_state.loader = ProductLoader(csv_path=products_file)
+        st.session_state.loader = ProductLoader(csv_path=str(products_file))
         st.session_state.database.sync_products(st.session_state.loader.get_all_products())
     
     if 'selected_sku' not in st.session_state:
@@ -110,47 +152,55 @@ def init_session_state():
         st.session_state.current_preview = None
 
 
+def refresh_status_index() -> dict:
+    """Compute each SKU inventory once per Streamlit rerun."""
+    states = st.session_state.storage.load_estado()
+    products = st.session_state.loader.get_all_products()
+    by_sku = {product["SKU"]: product for product in products}
+    index = {}
+    images_dir = get_images_dir()
+    for sku, product in by_sku.items():
+        state = {
+            **st.session_state.storage._default_product_estado(),
+            **states.get(sku, {}),
+        }
+        inventory = file_inventory(sku, images_dir)
+        physical = image_status(inventory)
+        index[sku] = {
+            "estado": state,
+            "product": product,
+            "sku_1_exists": bool(inventory.get("sku_1")),
+            "mini_exists": bool(inventory.get("mini")),
+            "has_any_image": any(inventory.values()),
+            "inventory": inventory,
+            "image_status": physical,
+            "status": effective_status(physical, state.get("workflow_status", "")),
+        }
+    st.session_state.status_index = index
+    return index
+
+
 def get_product_status(sku: str) -> dict:
     """Get status information for a product."""
-    estado = st.session_state.storage.get_product_estado(sku)
-    product = st.session_state.loader.get_product_by_sku(sku)
-    
-    output_dir = Path("output/imagenes_aprobadas")
-    inventory = file_inventory(sku, output_dir)
-    physical_status = image_status(inventory)
-    status = effective_status(physical_status, estado.get("workflow_status", ""))
-    
-    return {
-        "estado": estado,
-        "product": product,
-        "sku_1_exists": bool(inventory.get("sku_1")),
-        "mini_exists": bool(inventory.get("mini")),
-        "has_any_image": any(inventory.values()),
-        "inventory": inventory,
-        "image_status": physical_status,
-        "status": status
-    }
+    return st.session_state.get("status_index", {}).get(
+        sku,
+        {
+            "estado": {},
+            "product": st.session_state.loader.get_product_by_sku(sku),
+            "inventory": {},
+            "image_status": "pendiente",
+            "status": "pendiente",
+        },
+    )
 
 
 def get_products_by_status(status: str) -> list:
     """Get products filtered by status."""
-    all_products = st.session_state.loader.get_all_products()
-    result = []
-    
-    for product in all_products:
-        sku = product['SKU']
-        prod_status = get_product_status(sku)
-        
-        if status == "pendiente" and prod_status["status"] == "pendiente":
-            result.append(product)
-        elif status == "parcial" and prod_status["status"] == "parcial":
-            result.append(product)
-        elif status == "imagenes_generadas" and prod_status["status"] == "imagenes_generadas":
-            result.append(product)
-        elif status == prod_status["status"]:
-            result.append(product)
-    
-    return result
+    return [
+        item["product"]
+        for item in st.session_state.status_index.values()
+        if item["status"] == status
+    ]
 
 
 # ============ Funciones Auxiliares ============
@@ -198,9 +248,37 @@ def download_and_process_image(url: str, sku: str, variant: str) -> bool:
         return False
 
 
+def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
+    try:
+        gateway = GoogleDriveGateway(
+            os.getenv("GOOGLE_APPLICATION_CREDENTIALS", ""),
+            os.getenv("GOOGLE_DRIVE_FOLDER_ID", ""),
+        )
+        with st.spinner("Descargando imagen desde Google Drive..."):
+            image = gateway.download_image(file_id)
+        valid, message = st.session_state.processor.validate_image_size(image)
+        if not valid:
+            st.error(message)
+            return False
+        st.session_state.current_preview = {
+            "pil": image,
+            "sku": sku,
+            "variant": variant,
+            "source_url": f"google-drive:{file_id}",
+            "scale": DEFAULT_PRODUCT_SCALE,
+            "offset_x": 0,
+            "offset_y": 0,
+        }
+        return True
+    except (DriveConfigurationError, DriveAccessError) as exc:
+        logger.warning("Google Drive image preparation failed: %s", exc)
+        st.error(str(exc))
+        return False
+
+
 def display_image_preview(sku: str):
     """Display preview of already approved images."""
-    output_dir = Path("output/imagenes_aprobadas")
+    output_dir = get_images_dir()
     
     cols = st.columns(5)
 
@@ -216,12 +294,12 @@ def display_image_preview(sku: str):
                 label = variant[-1]
 
             if image_path.exists():
-                st.image(str(image_path), use_column_width=True, caption=f"Imagen: {label}")
+                st.image(str(image_path), use_container_width=True, caption=f"Imagen: {label}")
                 if st.button(f"🗑️ Eliminar {label}", key=f"delete_{variant}"):
                     image_path.unlink()
                     st.session_state.storage.sync_estado_with_files([sku])
                     st.session_state.audit.record("delete_image", sku, {"variant": variant, "file": image_path.name})
-                    st.experimental_rerun()
+                    st.rerun()
             else:
                 st.info(f"No hay imagen {label}")
 
@@ -251,13 +329,13 @@ def render_preview_controls():
     # Render preview image bytes
     preview_bytes = st.session_state.processor.render_preview_bytes(pil, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y)
     if preview_bytes:
-        st.image(preview_bytes, use_column_width=True)
+        st.image(preview_bytes, use_container_width=True)
 
     # Save buttons
     col_a, col_b = st.columns(2)
     with col_a:
         if st.button(f"Guardar como {variant[-1]}", key=f"save_preview_{variant}"):
-            output_dir = Path("output/imagenes_aprobadas")
+            output_dir = get_images_dir()
             output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
             if output_path.exists():
                 st.warning(f"El archivo {output_path.name} ya existe.")
@@ -274,7 +352,7 @@ def render_preview_controls():
                         st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": True})
                         st.success(f"✅ Imagen guardada: {output_path.name}")
                         st.session_state.current_preview = None
-                        st.experimental_rerun()
+                        st.rerun()
                 if c_no.button("Cancelar", key=f"cancel_overwrite_{variant}"):
                     st.info("Operación cancelada.")
             else:
@@ -289,22 +367,29 @@ def render_preview_controls():
                     st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": False})
                     st.success(f"✅ Imagen guardada: {output_path.name}")
                     st.session_state.current_preview = None
-                    st.experimental_rerun()
+                    st.rerun()
     with col_b:
         if st.button("Cancelar", key='cancel_preview'):
             st.session_state.current_preview = None
-            st.experimental_rerun()
+            st.rerun()
 
 
 # ============ SIDEBAR ============
 def render_sidebar():
     """Render sidebar with product list."""
     st.sidebar.title("Productos")
+    startup_error = st.session_state.get("startup_sync_error")
+    if startup_error:
+        st.sidebar.error(f"No se pudo sincronizar al iniciar: {startup_error}")
+    if st.session_state.loader.last_error:
+        st.sidebar.warning(st.session_state.loader.last_error)
 
     with st.sidebar.expander("Google Sheets"):
+        credentials_file = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
         write_configured = bool(
             os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
-            and os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+            and credentials_file
+            and Path(credentials_file).is_file()
         )
         public_configured = bool(
             os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
@@ -342,7 +427,46 @@ def render_sidebar():
                 st.success(f"{rows} productos sincronizados")
                 st.rerun()
             except Exception as exc:
+                logger.exception("Manual Google Sheets synchronization failed")
                 st.error(f"No se pudo sincronizar: {exc}")
+
+    with st.sidebar.expander("Google Drive"):
+        credentials = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+        folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "")
+        drive_ready = bool(credentials and Path(credentials).is_file() and folder_id)
+        st.caption(
+            "Configurado para lectura"
+            if drive_ready
+            else "Configurá credenciales y GOOGLE_DRIVE_FOLDER_ID"
+        )
+        if st.button("Ver todo lo pendiente en Drive", disabled=not drive_ready):
+            try:
+                files = cached_drive_files(credentials, folder_id)
+                rows = []
+                for pending in st.session_state.loader.get_work_queue():
+                    if get_product_status(pending["SKU"])["status"] != "pendiente":
+                        continue
+                    matches = GoogleDriveGateway.match_files(
+                        files, pending["SKU"], pending.get("BUSQUEDA", "")
+                    )
+                    rows.append(
+                        {
+                            "SKU": pending["SKU"],
+                            "Producto": pending["PRODUCTO"],
+                            "Archivos": len(matches),
+                            "Coincidencias": ", ".join(
+                                item["name"] for item in matches[:3]
+                            )
+                            or "Sin archivos",
+                        }
+                    )
+                st.session_state.drive_pending_report = rows
+            except (DriveConfigurationError, DriveAccessError) as exc:
+                logger.warning("Drive aggregate lookup failed: %s", exc)
+                st.error(str(exc))
+        report = st.session_state.get("drive_pending_report")
+        if report:
+            st.dataframe(pd.DataFrame(report), use_container_width=True, hide_index=True)
 
     st.sidebar.markdown("**Filtrar por estado**")
     filter_opt = st.sidebar.radio(
@@ -424,7 +548,7 @@ def render_sidebar():
         label = f"{badge}{sku} - {name[:42]}"
         if st.sidebar.button(label, key=f"sid_{sku}", use_container_width=True):
             st.session_state.selected_sku = sku
-            st.experimental_rerun()
+            st.rerun()
 
 
 # ============ CONTENIDO PRINCIPAL ============
@@ -512,10 +636,11 @@ def render_main_content():
             st.error("Producto marcado con error")
     
     # ============ Secciones de Carga ============
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "🔍 Buscar online",
         "📤 Subir archivo",
         "🔗 Pegar URL",
+        "☁️ Google Drive",
         "👁️ Previsualización"
     ])
     
@@ -587,7 +712,7 @@ def render_main_content():
                     with col:
                         try:
                             # Mostrar thumbnail
-                            st.image(result['image_url'], use_column_width=True)
+                            st.image(result['image_url'], use_container_width=True)
                             
                             st.caption(f"📌 {result['title'][:50]}")
                             st.caption(f"Fuente: {result.get('source', '')}")
@@ -613,7 +738,7 @@ def render_main_content():
                                         if not ok:
                                             st.warning("No se pudo preparar la previsualización")
                                         else:
-                                            st.experimental_rerun()
+                                            st.rerun()
 
                         except Exception as e:
                             st.warning(f"Error mostrando imagen: {str(e)[:50]}")
@@ -642,7 +767,7 @@ def render_main_content():
             from PIL import Image
 
             image = Image.open(uploaded_file)
-            st.image(image, caption="Imagen seleccionada", use_column_width=True)
+            st.image(image, caption="Imagen seleccionada", use_container_width=True)
 
             # Prepare preview state for uploaded image
             upload_variant = st.radio("Guardar como", ["sku_1", "sku_2", "sku_3", "sku_4"], horizontal=True, key="upload_variant")
@@ -658,7 +783,7 @@ def render_main_content():
                         'offset_x': 0,
                         'offset_y': 0
                     }
-                    st.experimental_rerun()
+                    st.rerun()
 
             if st.session_state.current_preview:
                 render_preview_controls()
@@ -677,10 +802,59 @@ def render_main_content():
                     if st.button(f"Descargar como {variant[-1]}", key=f"url_{variant}", use_container_width=True):
                         ok = download_and_process_image(url_input, sku, variant)
                         if ok:
-                            st.experimental_rerun()
+                            st.rerun()
     
-    # --- Tab 4: PrevisualizaciÃ³n ---
+    # --- Tab 4: Google Drive ---
     with tab4:
+        st.subheader("Imágenes disponibles en Google Drive")
+        credentials = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+        folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "")
+        if not credentials or not Path(credentials).is_file() or not folder_id:
+            st.info(
+                "Configurá GOOGLE_APPLICATION_CREDENTIALS y GOOGLE_DRIVE_FOLDER_ID "
+                "para buscar imágenes en la carpeta compartida."
+            )
+        else:
+            try:
+                drive_files = cached_drive_files(credentials, folder_id)
+                drive_matches = GoogleDriveGateway.match_files(
+                    drive_files,
+                    sku,
+                    st.session_state.get(temp_busqueda_key, product.get("BUSQUEDA", "")),
+                )
+                if not drive_matches:
+                    st.info("No se encontraron archivos para este producto en Drive.")
+                else:
+                    st.caption(f"{len(drive_matches)} archivo(s) coincidente(s)")
+                    for row_start in range(0, len(drive_matches), 4):
+                        columns = st.columns(4)
+                        for column, item in zip(columns, drive_matches[row_start:row_start + 4]):
+                            with column:
+                                if item.get("thumbnailLink"):
+                                    st.image(item["thumbnailLink"], use_container_width=True)
+                                st.write(item.get("name", "Sin nombre"))
+                                st.caption(f"Carpeta: {folder_id}")
+                                st.caption(f"Coincidencia: {item.get('match_score', 0):.0%}")
+                                variant = st.selectbox(
+                                    "Usar como",
+                                    ["sku_1", "sku_2", "sku_3", "sku_4"],
+                                    key=f"drive_variant_{item['id']}",
+                                )
+                                if st.button(
+                                    f"Preparar {variant[-1]}",
+                                    key=f"drive_use_{item['id']}",
+                                    use_container_width=True,
+                                ):
+                                    if prepare_drive_image(item["id"], sku, variant):
+                                        st.rerun()
+                if st.session_state.current_preview:
+                    render_preview_controls()
+            except (DriveConfigurationError, DriveAccessError) as exc:
+                logger.warning("Google Drive lookup failed: %s", exc)
+                st.error(str(exc))
+
+    # --- Tab 5: Previsualización ---
+    with tab5:
         st.subheader("Imágenes aprobadas para este SKU")
         display_image_preview(sku)
         st.markdown("**Archivos requeridos para pasar a FileZilla**")
@@ -689,9 +863,15 @@ def render_main_content():
         req_col2.write(f"Miniatura: {'OK' if prod_status['inventory'].get('mini') else 'Falta'}")
 
         if st.button("Abrir carpeta de imagenes", use_container_width=True):
-            images_path = Path("output/imagenes_aprobadas").resolve()
+            images_path = get_images_dir().resolve()
             try:
-                os.startfile(images_path)
+                system = platform.system()
+                if system == "Windows":
+                    os.startfile(images_path)
+                elif system == "Darwin":
+                    subprocess.run(["open", str(images_path)], check=True)
+                else:
+                    subprocess.run(["xdg-open", str(images_path)], check=True)
             except Exception as exc:
                 st.error(f"No se pudo abrir la carpeta: {exc}")
 
@@ -706,7 +886,7 @@ def generate_pendientes_csv():
     df = pd.DataFrame(pendientes)
     
     # Guardar a archivo
-    output_path = Path("output/pendientes.csv")
+    output_path = get_output_dir() / "pendientes.csv"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(output_path, index=False)
     
@@ -733,12 +913,12 @@ def generate_spreadsheet_exports():
     output_df = export_output_csv_updates(
         products,
         estados,
-        Path("output/output_csv_updates.csv"),
+        get_output_dir() / "output_csv_updates.csv",
     )
     data_map_df = export_data_map_1(
         products,
         estados,
-        Path("output/data_map_1_ready.csv"),
+        get_output_dir() / "data_map_1_ready.csv",
     )
     st.session_state.audit.record("generate_spreadsheet_exports", details={"rows": len(products)})
     return output_df, data_map_df
@@ -759,6 +939,7 @@ def render_sheets_write_panel():
     if not (
         os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
         and os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        and Path(os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")).is_file()
     ):
         return
     with st.expander("Actualizar Google Sheets (con vista previa)"):
@@ -830,7 +1011,7 @@ def main():
     """Main application function."""
     init_session_state()
     all_products = st.session_state.loader.get_all_products()
-    st.session_state.storage.sync_estado_with_files([p['SKU'] for p in all_products])
+    refresh_status_index()
     
     # Render sidebar
     render_sidebar()

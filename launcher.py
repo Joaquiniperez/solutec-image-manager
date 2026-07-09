@@ -22,7 +22,8 @@ def bundled_path(name: str) -> Path:
 
 def prepare_user_directory() -> Path:
     """Keep mutable files outside the installed program directory."""
-    base = Path(os.getenv("LOCALAPPDATA", Path.home())) / "SolutecImageManager"
+    platform_root = os.getenv("LOCALAPPDATA") or os.getenv("XDG_DATA_HOME")
+    base = Path(platform_root or (Path.home() / ".local" / "share")) / "SolutecImageManager"
     base.mkdir(parents=True, exist_ok=True)
     (base / "data").mkdir(exist_ok=True)
     (base / "output" / "imagenes_aprobadas").mkdir(parents=True, exist_ok=True)
@@ -50,6 +51,8 @@ def open_browser_when_ready(url: str) -> None:
 
 
 def main() -> int:
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Solutec Image Manager requiere Python 3.11 o superior.")
     user_directory = prepare_user_directory()
     os.chdir(user_directory)
 

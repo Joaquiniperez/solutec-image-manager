@@ -1,16 +1,20 @@
 """Storage module for managing persistent data (JSON files)."""
 
 import json
+import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Dict, List, Any
 
 from src.workflow import build_default_estado, file_inventory, image_status, now_iso
+from src.database import Database
 
 
 class StorageManager:
     """Manages JSON file storage for application state."""
     
-    def __init__(self, data_dir: str = "data", approved_images_dir: str = "output/imagenes_aprobadas"):
+    def __init__(self, data_dir: str = "data", approved_images_dir: str = "output/imagenes_aprobadas", database: Database | None = None):
         """
         Initialize storage manager.
         
@@ -24,9 +28,13 @@ class StorageManager:
         self.estado_file = self.data_dir / "estado_imagenes.json"
         self.cache_file = self.data_dir / "cache_busquedas.json"
         self.candidatos_file = self.data_dir / "candidatos.json"
+        self._lock = threading.RLock()
+        self._memory_cache: Dict[Path, Dict[str, Any]] = {}
+        self.database = database or Database(str(self.data_dir / "solutec.db"))
         
         # Asegurar que los archivos existan
         self._ensure_files_exist()
+        self.database.migrate_legacy_json(self.estado_file)
     
     def _ensure_files_exist(self):
         """Create JSON files if they don't exist."""
@@ -40,25 +48,44 @@ class StorageManager:
     def _read_json(self, filepath: Path) -> Dict[str, Any]:
         """Safely read JSON file."""
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, FileNotFoundError):
+            with self._lock, open(filepath, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            corrupt = filepath.with_name(
+                f"{filepath.name}.corrupt.{now_iso().replace(':', '-')}"
+            )
+            try:
+                filepath.replace(corrupt)
+            except OSError:
+                pass
+            return {}
+        except FileNotFoundError:
             return {}
     
     def _write_json(self, filepath: Path, data: Dict[str, Any]):
         """Safely write JSON file."""
         filepath.parent.mkdir(parents=True, exist_ok=True)
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        temporary = filepath.with_name(f".{filepath.name}.{uuid.uuid4().hex}.tmp")
+        with self._lock:
+            try:
+                with open(temporary, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=2, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temporary, filepath)
+            finally:
+                temporary.unlink(missing_ok=True)
     
     # ============ Estado de Imágenes ============
     def load_estado(self) -> Dict[str, Any]:
-        """Load image processing state."""
-        return self._read_json(self.estado_file)
+        """Load workflow state from SQLite, the single source of truth."""
+        return self.database.load_workflow()
     
     def save_estado(self, estado: Dict[str, Any]):
         """Save image processing state."""
-        self._write_json(self.estado_file, estado)
+        for sku, state in estado.items():
+            self.database.upsert_workflow(sku, state)
     
     def _default_product_estado(self) -> Dict[str, Any]:
         """Default state for a product."""
@@ -90,7 +117,7 @@ class StorageManager:
         non-image metadata in JSON is preserved.
         """
         estado = self.load_estado()
-        changed = False
+        changed_skus: List[str] = []
 
         for sku in skus:
             current = estado.get(sku, self._default_product_estado())
@@ -103,25 +130,25 @@ class StorageManager:
 
             if estado.get(sku) != merged:
                 estado[sku] = merged
-                changed = True
+                changed_skus.append(sku)
 
-        if changed:
-            self.save_estado(estado)
+        for sku in changed_skus:
+            self.database.upsert_workflow(sku, estado[sku])
 
         return estado
 
     def get_product_estado(self, sku: str) -> Dict[str, Any]:
         """Get state for a specific SKU."""
-        estado = self.load_estado()
-        return {**self._default_product_estado(), **estado.get(sku, {})}
+        return {
+            **self._default_product_estado(),
+            **self.database.get_workflow(sku),
+        }
     
     def update_product_estado(self, sku: str, estado_data: Dict[str, Any]):
         """Update state for a specific SKU."""
-        estado = self.load_estado()
         estado_data["updated_at"] = now_iso()
         estado_data.setdefault("created_at", now_iso())
-        estado[sku] = estado_data
-        self.save_estado(estado)
+        self.database.upsert_workflow(sku, estado_data)
     
     def mark_image_approved(self, sku: str, variant: str, filename: str):
         """Mark an image as approved (sku_1, sku_2, or sku_3)."""

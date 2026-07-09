@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ============ Proyecto Root ============
-PROJECT_ROOT = Path(__file__).parent
+PROJECT_ROOT = Path.cwd()
 
 # ============ Rutas ============
 DATA_DIR = Path(os.getenv('DATA_DIR', 'data'))
@@ -19,7 +19,7 @@ PRODUCTOS_FILE = os.getenv('PRODUCTOS_FILE', 'productos.csv')
 MIN_IMAGE_SIZE = int(os.getenv('MIN_IMAGE_SIZE', '300'))
 CANVAS_SIZE = int(os.getenv('CANVAS_SIZE', '1000'))
 MINI_SIZE = int(os.getenv('MINI_SIZE', '300'))
-IMAGE_QUALITY = 95  # JPEG quality (0-100)
+IMAGE_QUALITY = int(os.getenv('JPEG_QUALITY', '92'))
 
 # ============ Búsqueda ============
 DDG_MAX_RESULTS = 20
@@ -68,12 +68,12 @@ VARIANTS = ['sku_1', 'sku_2', 'sku_3']
 # ============ Funciones Auxiliares ============
 def get_output_dir():
     """Get output directory path."""
-    return PROJECT_ROOT / OUTPUT_DIR
+    return OUTPUT_DIR if OUTPUT_DIR.is_absolute() else PROJECT_ROOT / OUTPUT_DIR
 
 
 def get_data_dir():
     """Get data directory path."""
-    return PROJECT_ROOT / DATA_DIR
+    return DATA_DIR if DATA_DIR.is_absolute() else PROJECT_ROOT / DATA_DIR
 
 
 def get_images_dir():
@@ -83,4 +83,5 @@ def get_images_dir():
 
 def get_productos_path():
     """Get productos.csv path."""
-    return PROJECT_ROOT / PRODUCTOS_FILE
+    path = Path(PRODUCTOS_FILE)
+    return path if path.is_absolute() else PROJECT_ROOT / path

@@ -26,6 +26,27 @@ def test_image_processing_keeps_square_and_jpeg(tmp_path: Path):
     assert Image.open(main).format == "JPEG"
 
 
+def test_mini_is_direct_resize_of_composed_main(tmp_path: Path):
+    processor = ImageProcessor(canvas_size=1000, mini_size=300, min_image_size=10)
+    source = Image.new("RGB", (600, 400), "red")
+    main = tmp_path / "SKU_1.jpg"
+    mini = tmp_path / "SKU_mini.jpg"
+    assert processor.process_and_save(source, main, 1000, scale=0.8)
+    assert processor.create_mini_from_main(main, mini)
+    main_small = Image.open(main).resize((300, 300), Image.Resampling.LANCZOS)
+    actual = Image.open(mini)
+    # Center and margin remain effectively identical; JPEG recompression allows
+    # a small channel difference.
+    assert all(
+        abs(a - b) <= 8
+        for a, b in zip(main_small.getpixel((150, 150)), actual.getpixel((150, 150)))
+    )
+    assert all(
+        abs(a - b) <= 8
+        for a, b in zip(main_small.getpixel((10, 10)), actual.getpixel((10, 10)))
+    )
+
+
 def test_queue_uses_stock_web_and_missing_main(tmp_path: Path):
     csv = tmp_path / "products.csv"
     csv.write_text(

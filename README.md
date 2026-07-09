@@ -41,7 +41,7 @@ Si el ecommerce exige `1200x1200`, se puede cambiar `CANVAS_SIZE=1200` en `.env`
 
 ### Instalador recomendado
 
-Ejecutar `SolutecImageManager-Setup-1.0.0.exe`. No requiere Python. Crea un
+Ejecutar `SolutecImageManager-Setup-1.1.0.exe`. No requiere Python. Crea un
 acceso directo y guarda los archivos de trabajo en:
 
 ```text
@@ -141,8 +141,9 @@ output/imagenes_aprobadas/
 output/output_csv_updates.csv
 output/data_map_1_ready.csv
 output/pendientes.csv
-data/estado_imagenes.json
-data/audit_log.jsonl
+data/solutec.db
+data/cache_busquedas.json
+data/candidatos.json
 ```
 
 ## Estados
@@ -171,7 +172,31 @@ Requiere Python e Inno Setup 6:
 .\build_installer.ps1
 ```
 
-El resultado queda en `release\SolutecImageManager-Setup-1.0.0.exe`.
+El script ejecuta pytest y el smoke test integral antes de compilar. El
+resultado actual queda en `release\SolutecImageManager-Setup-1.1.0.exe`.
+
+## Google Drive
+
+Para habilitar la pestaña de imágenes existentes en Drive:
+
+1. Habilitar Google Drive API en el mismo proyecto de Google Cloud.
+2. Compartir la carpeta de imágenes con el email de la cuenta de servicio.
+3. Configurar en `.env`:
+
+```env
+GOOGLE_APPLICATION_CREDENTIALS=C:\ruta\privada\service-account.json
+GOOGLE_DRIVE_FOLDER_ID=ID_DE_LA_CARPETA
+```
+
+La integración es de solo lectura. Lista imágenes con paginación, busca por
+SKU o nombre y descarga el archivo mediante la API antes de pasarlo por el
+mismo procesamiento de imágenes.
+
+## Prueba integral sin interfaz
+
+```powershell
+python scripts\smoke_pipeline.py
+```
 
 ## Problemas comunes
 

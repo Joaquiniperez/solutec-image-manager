@@ -2,6 +2,9 @@
 
 from typing import List, Dict, Optional
 import os
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class SerpAPIImageSearcher:
@@ -19,7 +22,7 @@ class SerpAPIImageSearcher:
         self.max_results = max_results
         
         if not self.api_key:
-            print("Warning: SERPAPI_KEY not configured. SerpAPI search will not work.")
+            logger.info("SERPAPI_KEY is not configured; provider disabled.")
     
     def search_images(self, query: str, max_results: Optional[int] = None) -> List[Dict[str, str]]:
         """
@@ -36,23 +39,10 @@ class SerpAPIImageSearcher:
             List of image results
         """
         if not self.api_key:
-            print("SerpAPI not configured. Please set SERPAPI_KEY environment variable.")
+            logger.warning("SerpAPI search requested without configuration.")
             return []
         
-        try:
-            # Future implementation with serpapi library
-            # from serpapi import GoogleSearch
-            # params = {
-            #     "q": query,
-            #     "tbm": "isch",
-            #     "api_key": self.api_key
-            # }
-            # search = GoogleSearch(params)
-            # results = search.get_dict()
-            pass
-        except Exception as e:
-            print(f"Error searching images on SerpAPI: {str(e)}")
-        
+        logger.warning("SerpAPI provider is reserved but not implemented.")
         return []
     
     def search_product_images(self, product_name: str, search_term: Optional[str] = None) -> List[Dict[str, str]]:

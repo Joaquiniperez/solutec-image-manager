@@ -4,6 +4,10 @@ from typing import List, Dict, Optional
 from urllib.parse import urlparse
 from ddgs import DDGS
 import re
+import time
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class DDGImageSearcher:
@@ -121,7 +125,8 @@ class DDGImageSearcher:
         """Search for images using DDG directly for a single query."""
         if max_results is None:
             max_results = self.max_results
-        try:
+        for attempt in range(3):
+          try:
             results = []
             # ddgs >= 9 renamed the first argument from ``keywords`` to ``query``.
             search_results = self.ddgs.images(query=query, max_results=max_results, safesearch='on')
@@ -138,9 +143,12 @@ class DDGImageSearcher:
                 except Exception:
                     continue
             return results
-        except Exception as e:
-            print(f"Error searching images on DuckDuckGo: {e}")
-            return []
+          except Exception as exc:
+            if attempt == 2:
+                logger.warning("DuckDuckGo image search failed after retries: %s", exc)
+                return []
+            time.sleep(0.75 * (2 ** attempt))
+        return []
 
     def search_product_images(self, product_name: str, search_term: Optional[str] = None, depth: int = 1) -> List[Dict[str, any]]:
         """

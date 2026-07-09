@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Dict, List, Optional
+import logging
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 SKU_KEY = "SKU"
@@ -40,6 +43,7 @@ class ProductLoader:
         self.products: List[Dict[str, str]] = []
         self.column_map: Dict[str, Optional[str]] = {}
         self.raw_columns: List[str] = []
+        self.last_error = ""
         self.load_products()
 
     def load_products(self) -> List[Dict[str, str]]:
@@ -49,11 +53,15 @@ class ProductLoader:
         self.raw_columns = []
 
         if not self.csv_path.exists():
-            print(f"CSV file not found: {self.csv_path}")
+            self.last_error = f"No se encontró el CSV: {self.csv_path}"
+            logger.warning(self.last_error)
             return []
 
         try:
-            df = pd.read_csv(self.csv_path, dtype=str).fillna("")
+            try:
+                df = pd.read_csv(self.csv_path, dtype=str, encoding="utf-8-sig").fillna("")
+            except UnicodeDecodeError:
+                df = pd.read_csv(self.csv_path, dtype=str, encoding="cp1252").fillna("")
             self.raw_columns = list(df.columns)
             self.column_map = self._detect_columns(self.raw_columns)
 
@@ -62,8 +70,11 @@ class ProductLoader:
                 self.column_map["sku"] = self.raw_columns[0] if self.raw_columns else None
 
             if not self.column_map.get("sku") or not self.column_map.get("name"):
-                print("CSV missing SKU or product name columns.")
-                print(f"Available columns: {self.raw_columns}")
+                self.last_error = (
+                    "El CSV no contiene SKU o nombre de producto. "
+                    f"Columnas disponibles: {self.raw_columns}"
+                )
+                logger.error(self.last_error)
                 return []
 
             for _, row in df.iterrows():
@@ -71,10 +82,11 @@ class ProductLoader:
                 if product[SKU_KEY]:
                     self.products.append(product)
 
-            print(f"Loaded {len(self.products)} products from CSV")
+            logger.info("Loaded %s products from CSV", len(self.products))
             return self.products
         except Exception as exc:
-            print(f"Error loading products from CSV: {exc}")
+            self.last_error = f"No se pudo leer el CSV: {exc}"
+            logger.exception("Product CSV loading failed")
             return []
 
     def _detect_columns(self, columns: List[str]) -> Dict[str, Optional[str]]:

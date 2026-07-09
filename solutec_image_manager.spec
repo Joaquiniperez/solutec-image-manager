@@ -11,7 +11,7 @@ datas = [
 ]
 hiddenimports = []
 
-for package in ("streamlit", "ddgs", "gspread"):
+for package in ("streamlit", "ddgs", "gspread", "googleapiclient", "google.auth"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
     hiddenimports += package_hidden

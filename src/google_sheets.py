@@ -7,6 +7,10 @@ from typing import Dict, Iterable, List, Optional
 
 import gspread
 import requests
+import os
+import uuid
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 
 class SheetsConfigurationError(RuntimeError):
@@ -148,7 +152,15 @@ def download_public_worksheet(
     if not spreadsheet_id or not gid:
         raise SheetsConfigurationError("Faltan el ID de la planilla o el GID de la hoja.")
     url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/export"
-    response = requests.get(
+    retry = Retry(
+        total=3,
+        backoff_factor=0.5,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    response = session.get(
         url, params={"format": "csv", "gid": gid}, timeout=30
     )
     response.raise_for_status()
@@ -168,5 +180,10 @@ def download_public_worksheet(
         raise SheetsConfigurationError("El CSV descargado no contiene una columna SKU.")
     path = Path(output_csv_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8-sig")
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8-sig")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return max(0, len(rows) - 1)
