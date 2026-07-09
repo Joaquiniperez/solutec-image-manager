@@ -24,6 +24,16 @@ def test_storage_cache_round_trip(tmp_path: Path):
     assert storage.get_cached_images("query") == values
 
 
+def test_search_cache_version_discards_unsafe_legacy_results(tmp_path: Path):
+    storage = StorageManager(str(tmp_path / "data"))
+    storage.cache_search_results(
+        "legacy-query", [{"title": "unsafe stale result"}]
+    )
+    storage.ensure_search_cache_version("safe-v2")
+    assert storage.get_cached_images("legacy-query") == []
+    assert storage.load_cache_busquedas()["_version"] == "safe-v2"
+
+
 def test_legacy_workflow_is_migrated_once(tmp_path: Path):
     data = tmp_path / "data"
     data.mkdir()

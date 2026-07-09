@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from src.storage import StorageManager
 from src.image_processing import ImageProcessor
-from src.search_ddg import DDGImageSearcher
+from src.search_ddg import DDGImageSearcher, SEARCH_CACHE_VERSION
 from src.product_loader import ProductLoader
 from src.database import Database
 from src.google_sheets import (
@@ -116,6 +116,7 @@ def init_session_state():
             data_dir=str(data_dir),
             approved_images_dir=str(approved_images_dir)
         )
+        st.session_state.storage.ensure_search_cache_version(SEARCH_CACHE_VERSION)
 
     if 'database' not in st.session_state:
         st.session_state.database = st.session_state.storage.database
@@ -547,6 +548,9 @@ def render_sidebar():
         }.get(visible_status, "")
         label = f"{badge}{sku} - {name[:42]}"
         if st.sidebar.button(label, key=f"sid_{sku}", use_container_width=True):
+            if st.session_state.selected_sku != sku:
+                st.session_state.search_results = []
+                st.session_state.current_preview = None
             st.session_state.selected_sku = sku
             st.rerun()
 
@@ -649,8 +653,10 @@ def render_main_content():
         st.subheader("Buscar imágenes con DuckDuckGo")
         search_term = st.text_input(
             "Término de búsqueda",
-            value=product['BUSQUEDA'],
-            key="search_input"
+            value=st.session_state.get(
+                temp_busqueda_key, product.get("BUSQUEDA", "")
+            ),
+            key=f"search_input_{sku}",
         )
 
         # Selector de profundidad
@@ -664,7 +670,11 @@ def render_main_content():
             if st.button("🔍 Buscar imágenes", use_container_width=True):
                 with st.spinner("Buscando imágenes..."):
                     # Verificar cachÃ© solo para exact term + depth
-                    cache_key = f"{search_term}|depth={depth}"
+                    clean_query = st.session_state.searcher.sanitize_query(search_term)
+                    cache_key = (
+                        f"{SEARCH_CACHE_VERSION}|{sku}|"
+                        f"{clean_query.lower()}|depth={depth}"
+                    )
                     cached = st.session_state.storage.get_cached_images(cache_key)
 
                     if cached:

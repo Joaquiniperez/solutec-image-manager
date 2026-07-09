@@ -9,6 +9,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+SEARCH_CACHE_VERSION = "safe-v2"
+
 
 class DDGImageSearcher:
     """Handles image search using DuckDuckGo (DDGS) with ecommerce-focused queries and scoring.
@@ -23,6 +25,21 @@ class DDGImageSearcher:
         'review', 'unboxing', 'video', 'setup', 'wallpaper', 'manual', 'driver',
         'logo', 'icon', 'persona', 'people', 'hands'
     ]
+    BLOCKED_TERMS = {
+        "porn", "porno", "xxx", "sex", "sexy", "nude", "naked", "hentai",
+        "lesbian", "escort", "lingerie", "tits", "pussy", "fuck", "adult",
+        "fashion", "outfit", "dress", "woman", "women", "girl", "girls",
+        "calendar", "printable",
+    }
+    BLOCKED_DOMAINS = {
+        "xhamster", "pornhub", "redtube", "xnxx", "xvideos", "pictoa",
+        "coedcherry", "pinterest", "pinimg",
+    }
+    GENERIC_TERMS = {
+        "monitor", "teclado", "mouse", "producto", "product", "imagen", "image",
+        "hdmi", "vga", "usb", "led", "full", "fhd", "gab", "perf", "slim",
+        "tec", "mou", "black", "white",
+    }
 
     POSITIVE_TERMS = [
         'product', 'producto', 'white background', 'fondo blanco', 'official'
@@ -35,26 +52,85 @@ class DDGImageSearcher:
 
     def _build_queries(self, base: str) -> List[str]:
         """Return the ordered list of ecommerce-oriented queries for a base term."""
-        q = base.strip()
+        q = self.sanitize_query(base)
         queries = [
-            f'"{q}" product image',
-            f'"{q}" white background',
-            f'"{q}" producto fondo blanco',
-            f'"{q}" mercadolibre',
-            f'"{q}" official'
+            f"{q} product",
+            f"{q} official",
+            f"{q} ecommerce",
+            f"{q} ficha técnica",
+            f"{q} comprar",
         ]
         return queries
 
+    @staticmethod
+    def sanitize_query(value: str) -> str:
+        """Remove operators/punctuation that can corrupt image-engine queries."""
+        return " ".join(re.findall(r"[A-Za-zÀ-ÿ0-9]+", str(value or ""))).strip()
+
+    @classmethod
+    def _distinctive_tokens(cls, value: str) -> List[str]:
+        tokens = [token.lower() for token in re.findall(r"[A-Za-z0-9]+", value)]
+        model_tokens = [
+            token
+            for token in tokens
+            if len(token) >= 4
+            and any(char.isalpha() for char in token)
+            and any(char.isdigit() for char in token)
+        ]
+        if model_tokens:
+            return model_tokens
+        return [
+            token
+            for token in tokens
+            if len(token) >= 4 and token not in cls.GENERIC_TERMS
+        ][:4]
+
+    @classmethod
+    def _is_blocked(cls, candidate: Dict[str, str]) -> bool:
+        haystack = " ".join(
+            str(candidate.get(key, "")).lower()
+            for key in ("title", "page_url", "source", "image_url")
+        )
+        words = set(re.findall(r"[a-z]+", haystack))
+        return bool(words.intersection(cls.BLOCKED_TERMS)) or any(
+            domain in haystack for domain in cls.BLOCKED_DOMAINS
+        )
+
+    @classmethod
+    def _is_relevant(cls, candidate: Dict[str, str], query: str) -> bool:
+        if cls._is_blocked(candidate):
+            return False
+        haystack = " ".join(
+            str(candidate.get(key, "")).lower()
+            for key in ("title", "page_url", "source", "image_url")
+        )
+        distinctive = cls._distinctive_tokens(query)
+        if distinctive:
+            return any(token in haystack for token in distinctive)
+        query_tokens = {
+            token.lower()
+            for token in re.findall(r"[A-Za-z0-9]+", query)
+            if len(token) >= 3 and token.lower() not in cls.GENERIC_TERMS
+        }
+        return len({token for token in query_tokens if token in haystack}) >= 2
+
     def _dedupe_keep_first(self, items: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        seen = set()
+        seen_urls = set()
+        seen_titles = set()
         out = []
         for it in items:
-            key = it.get('image_url') or it.get('page_url') or it.get('title')
-            if not key:
+            url_key = it.get('image_url') or it.get('page_url')
+            title_key = re.sub(r"\W+", " ", it.get("title", "").lower()).strip()
+            if not url_key and not title_key:
                 continue
-            if key in seen:
+            if (url_key and url_key in seen_urls) or (
+                title_key and title_key in seen_titles
+            ):
                 continue
-            seen.add(key)
+            if url_key:
+                seen_urls.add(url_key)
+            if title_key:
+                seen_titles.add(title_key)
             out.append(it)
         return out
 
@@ -129,7 +205,12 @@ class DDGImageSearcher:
           try:
             results = []
             # ddgs >= 9 renamed the first argument from ``keywords`` to ``query``.
-            search_results = self.ddgs.images(query=query, max_results=max_results, safesearch='on')
+            search_results = self.ddgs.images(
+                query=query,
+                max_results=max_results,
+                safesearch="on",
+                backend="bing",
+            )
             for result in search_results:
                 try:
                     image_data = {
@@ -161,7 +242,9 @@ class DDGImageSearcher:
         Returns:
             List of candidate dicts with 'image_url', 'page_url', 'title', 'source', 'score', 'reasons'
         """
-        base = search_term.strip() if search_term else product_name.strip()
+        base = self.sanitize_query(search_term if search_term else product_name)
+        if not base:
+            return []
         queries = self._build_queries(base)
 
         # Determine how many queries to run based on depth
@@ -178,7 +261,11 @@ class DDGImageSearcher:
             all_results.extend(res)
 
         # Dedupe by URL
-        candidates = self._dedupe_keep_first(all_results)
+        candidates = [
+            candidate
+            for candidate in self._dedupe_keep_first(all_results)
+            if self._is_relevant(candidate, base)
+        ]
 
         # Prepare tokens for scoring
         tokens = [t.lower() for t in re.split(r"\W+", base) if t]
@@ -190,4 +277,6 @@ class DDGImageSearcher:
 
         # Sort by score desc
         scored.sort(key=lambda x: x.get('score', 0), reverse=True)
-        return scored
+        return [
+            candidate for candidate in scored if candidate.get("score", 0) >= 15
+        ][: self.max_results]

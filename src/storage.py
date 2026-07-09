@@ -178,6 +178,14 @@ class StorageManager:
         cache = self.load_cache_busquedas()
         cache[search_term] = images
         self.save_cache_busquedas(cache)
+
+    def clear_search_cache(self):
+        self.save_cache_busquedas({})
+
+    def ensure_search_cache_version(self, version: str) -> None:
+        cache = self.load_cache_busquedas()
+        if cache.get("_version") != version:
+            self.save_cache_busquedas({"_version": version})
     
     # ============ Candidatos ============
     def load_candidatos(self) -> Dict[str, Any]:
