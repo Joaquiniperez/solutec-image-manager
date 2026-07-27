@@ -15,14 +15,14 @@ from urllib3.util.retry import Retry
 
 # Default scale used for product area (fraction of canvas). UI provides 0.65-0.95 slider.
 PRODUCT_SCALE = 0.82
-Image.MAX_IMAGE_PIXELS = 80_000_000
+Image.MAX_IMAGE_PIXELS = 150_000_000
 logger = logging.getLogger(__name__)
 
 
 class ImageProcessor:
     """Handles image downloading, preview rendering and final processing for ecommerce images."""
 
-    def __init__(self, canvas_size: int = 1000, mini_size: int = 300, min_image_size: int = 300, product_scale: float = PRODUCT_SCALE, max_download_bytes: int = 20_000_000, image_quality: int = 92):
+    def __init__(self, canvas_size: int = 1000, mini_size: int = 300, min_image_size: int = 300, product_scale: float = PRODUCT_SCALE, max_download_bytes: int = 50_000_000, image_quality: int = 92):
         self.canvas_size = canvas_size
         self.mini_size = mini_size
         self.min_image_size = min_image_size
@@ -97,7 +97,7 @@ class ImageProcessor:
             scale = self.product_scale
 
         # Clamp scale to UI-supported sensible bounds to avoid extreme results
-        min_scale = 0.65
+        min_scale = 0.35
         max_scale = 0.95
         try:
             scale = float(scale)
@@ -158,7 +158,7 @@ class ImageProcessor:
             image.save(buffer, format="JPEG", quality=82, optimize=True)
             return buffer.getvalue()
         except Exception:
-            logger.exception("Candidate thumbnail generation failed for %s", url)
+            logger.exception("Candidate thumbnail generation failed")
             return None
 
     def process_and_save(self, image: Image.Image, output_path: Path, canvas_size: int, scale: float = None, offset_x: int = 0, offset_y: int = 0) -> bool:

@@ -75,3 +75,34 @@ def test_search_forces_bing_and_filters_before_returning():
     assert [result["title"] for result in results] == ["Philips 221V8 Monitor"]
     assert calls[0]["backend"] == "bing"
     assert calls[0]["safesearch"] == "on"
+
+
+def test_raptor_official_source_is_prioritized_without_ddg_noise():
+    searcher = DDGImageSearcher(max_results=10)
+
+    class FakeOfficialSource:
+        def search(self, query, limit=8):
+            return [
+                {
+                    "title": "Memoria Ddr4 Raptor 16Gb 3200 Mhz Legacy",
+                    "image_url": "https://www.raptor-gaming.com.ar/thumb/ram_800x800.png",
+                    "page_url": "https://www.raptor-gaming.com.ar/memoria-ddr4-raptor-16gb-3200-mhz-legacy--det--0418582",
+                    "source": "raptor-gaming.com.ar",
+                    "score": 95.0,
+                    "reasons": ["official_source"],
+                }
+            ]
+
+    class FakeDDGS:
+        def images(self, **kwargs):
+            return []
+
+    searcher.official_sources = [FakeOfficialSource()]
+    searcher.ddgs = FakeDDGS()
+
+    results = searcher.search_product_images(
+        "Memoria Ddr4 Raptor 16Gb 3200 Mhz Legacy", depth=1
+    )
+    assert results
+    assert results[0]["source"] == "raptor-gaming.com.ar"
+    assert "official_domain" in results[0]["reasons"]

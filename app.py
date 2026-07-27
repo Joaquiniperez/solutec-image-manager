@@ -471,7 +471,7 @@ def render_preview_controls(context: str):
 
     col1, col2 = st.columns([3, 1])
     with col1:
-        scale = st.slider("Escala del producto", 0.65, 0.95, float(preview.get('scale', DEFAULT_PRODUCT_SCALE)), step=0.01, key=f"{key_scope}_scale")
+        scale = st.slider("Escala del producto", 0.35, 0.95, float(preview.get('scale', DEFAULT_PRODUCT_SCALE)), step=0.01, key=f"{key_scope}_scale")
         offset_x = st.number_input("Offset X (px)", min_value=-500, max_value=500, value=int(preview.get('offset_x', 0)), step=1, key=f"{key_scope}_offset_x")
         offset_y = st.number_input("Offset Y (px)", min_value=-500, max_value=500, value=int(preview.get('offset_y', 0)), step=1, key=f"{key_scope}_offset_y")
 

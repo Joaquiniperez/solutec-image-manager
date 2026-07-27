@@ -7,9 +7,11 @@ import re
 import time
 import logging
 
+from src.official_sources import RaptorOfficialSource
+
 logger = logging.getLogger(__name__)
 
-SEARCH_CACHE_VERSION = "safe-v2"
+SEARCH_CACHE_VERSION = "safe-v3-official"
 
 
 class DDGImageSearcher:
@@ -35,6 +37,9 @@ class DDGImageSearcher:
         "xhamster", "pornhub", "redtube", "xnxx", "xvideos", "pictoa",
         "coedcherry", "pinterest", "pinimg",
     }
+    OFFICIAL_DOMAINS = {
+        "raptor-gaming.com.ar",
+    }
     GENERIC_TERMS = {
         "monitor", "teclado", "mouse", "producto", "product", "imagen", "image",
         "hdmi", "vga", "usb", "led", "full", "fhd", "gab", "perf", "slim",
@@ -49,11 +54,13 @@ class DDGImageSearcher:
         self.max_results = max_results
         self.timeout = timeout
         self.ddgs = DDGS()
+        self.official_sources = [RaptorOfficialSource(timeout=timeout)]
 
     def _build_queries(self, base: str) -> List[str]:
         """Return the ordered list of ecommerce-oriented queries for a base term."""
         q = self.sanitize_query(base)
         queries = [
+            f"{q} site:raptor-gaming.com.ar",
             f"{q} product",
             f"{q} official",
             f"{q} ecommerce",
@@ -161,6 +168,10 @@ class DDGImageSearcher:
         except Exception:
             domain = ''
 
+        if any(official in domain or official in page for official in self.OFFICIAL_DOMAINS):
+            score += 35
+            reasons.append("official_domain")
+
         if 'mercadolibre' in domain or 'mercadolibre' in source or 'mercadolibre' in page:
             score += 15
             reasons.append('mercadolibre')
@@ -256,6 +267,8 @@ class DDGImageSearcher:
             use_queries = queries[:5]
 
         all_results = []
+        for source in self.official_sources:
+            all_results.extend(source.search(base, limit=self.max_results))
         for q in use_queries:
             res = self.search_images(q, max_results=self.max_results)
             all_results.extend(res)

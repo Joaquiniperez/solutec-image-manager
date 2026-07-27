@@ -31,6 +31,14 @@ def test_image_processing_keeps_square_and_jpeg(tmp_path: Path):
     assert Image.open(main).format == "JPEG"
 
 
+def test_large_source_can_be_scaled_down_on_canvas(tmp_path: Path):
+    processor = ImageProcessor(canvas_size=1000, mini_size=300, min_image_size=10)
+    source = Image.new("RGB", (5000, 3000), "green")
+    main = tmp_path / "LARGE_1.jpg"
+    assert processor.process_and_save(source, main, 1000, scale=0.35)
+    assert Image.open(main).size == (1000, 1000)
+
+
 def test_mini_is_direct_resize_of_composed_main(tmp_path: Path):
     processor = ImageProcessor(canvas_size=1000, mini_size=300, min_image_size=10)
     source = Image.new("RGB", (600, 400), "red")
