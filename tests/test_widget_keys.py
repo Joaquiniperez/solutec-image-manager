@@ -41,3 +41,10 @@ def test_known_unscoped_key_patterns_are_absent():
     ]
     for key_expression in forbidden:
         assert key_expression not in SOURCE
+
+
+def test_search_results_are_bound_to_active_sku():
+    assert "search_results_sku" in SOURCE
+    assert "clear_product_transient_state()" in SOURCE
+    assert 'st.session_state.search_results_sku = sku' in SOURCE
+    assert 'st.session_state.get("search_results_sku") == sku' in SOURCE

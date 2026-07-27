@@ -46,7 +46,6 @@ solutec_image_manager/
     ├── storage.py            # 📦 Gestión JSON (StorageManager)
     ├── image_processing.py   # 🎨 Procesamiento Pillow (ImageProcessor)
     ├── search_ddg.py         # 🔍 Búsqueda DuckDuckGo (DDGImageSearcher)
-    ├── search_serpapi.py     # 🔍 Búsqueda SerpAPI (futuro)
     └── product_loader.py     # 📋 Carga CSV (ProductLoader)
 ```
 
@@ -183,8 +182,6 @@ src/storage.py              ~180 líneas    - Persistencia JSON
 src/image_processing.py     ~220 líneas    - Pillow + descargas
 src/search_ddg.py           ~70 líneas     - DuckDuckGo
 src/product_loader.py       ~90 líneas     - CSV loading
-src/search_serpapi.py       ~60 líneas     - Placeholder
-
 app.py                      ~600 líneas    - Streamlit UI
 
 Total código:               ~1200 líneas

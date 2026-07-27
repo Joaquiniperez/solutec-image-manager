@@ -23,13 +23,13 @@ class DDGImageSearcher:
 
     NEGATIVE_TERMS = [
         'review', 'unboxing', 'video', 'setup', 'wallpaper', 'manual', 'driver',
-        'logo', 'icon', 'persona', 'people', 'hands'
+        'logo', 'icon', 'persona', 'people', 'hands',
+        'fashion', 'outfit', 'dress', 'woman', 'women', 'girl', 'girls',
+        'calendar', 'printable',
     ]
     BLOCKED_TERMS = {
         "porn", "porno", "xxx", "sex", "sexy", "nude", "naked", "hentai",
         "lesbian", "escort", "lingerie", "tits", "pussy", "fuck", "adult",
-        "fashion", "outfit", "dress", "woman", "women", "girl", "girls",
-        "calendar", "printable",
     }
     BLOCKED_DOMAINS = {
         "xhamster", "pornhub", "redtube", "xnxx", "xvideos", "pictoa",

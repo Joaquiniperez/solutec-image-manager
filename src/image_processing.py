@@ -145,6 +145,12 @@ class ImageProcessor:
         image = self.download_image(url, timeout=timeout)
         if image is None:
             return None
+        return self.thumbnail_bytes_from_image(image, max_side=max_side)
+
+    def thumbnail_bytes_from_image(
+        self, image: Image.Image, max_side: int = 520
+    ) -> Optional[bytes]:
+        """Return local JPEG thumbnail bytes for an already downloaded image."""
         try:
             image = self.convert_to_rgb(ImageOps.exif_transpose(image))
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)

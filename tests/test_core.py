@@ -61,6 +61,16 @@ def test_candidate_thumbnail_is_generated_as_local_jpeg(monkeypatch):
     assert max(thumbnail.size) == 520
 
 
+def test_network_download_error_is_handled_without_crashing():
+    class BrokenSession:
+        def get(self, *args, **kwargs):
+            raise TimeoutError("simulated network timeout")
+
+    processor = ImageProcessor()
+    processor.session = BrokenSession()
+    assert processor.download_image("https://example.test/image.jpg") is None
+
+
 def test_queue_uses_stock_web_and_missing_main(tmp_path: Path):
     csv = tmp_path / "products.csv"
     csv.write_text(

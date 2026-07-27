@@ -95,6 +95,26 @@ def cached_candidate_previews(urls: tuple[str, ...]) -> dict[str, bytes | None]:
     return previews
 
 
+@st.cache_data(ttl=900, max_entries=200, show_spinner=False)
+def cached_drive_preview(
+    credentials_file: str, folder_id: str, file_id: str
+) -> bytes | None:
+    """Proxy Google Drive thumbnails through Python; never hotlink remote previews."""
+    try:
+        gateway = GoogleDriveGateway(credentials_file, folder_id)
+        image = gateway.download_image(file_id)
+        processor = ImageProcessor(
+            canvas_size=CANVAS_SIZE,
+            mini_size=MINI_SIZE,
+            min_image_size=MIN_IMAGE_SIZE,
+            image_quality=IMAGE_QUALITY,
+        )
+        return processor.thumbnail_bytes_from_image(image)
+    except Exception:
+        logger.exception("Google Drive preview failed for file_id=%s", file_id)
+        return None
+
+
 def init_session_state():
     """Initialize Streamlit session state variables."""
     data_dir = get_data_dir()
@@ -169,6 +189,9 @@ def init_session_state():
     
     if 'search_results' not in st.session_state:
         st.session_state.search_results = []
+
+    if 'search_results_sku' not in st.session_state:
+        st.session_state.search_results_sku = None
     
     if 'selected_candidate' not in st.session_state:
         st.session_state.selected_candidate = None
@@ -176,6 +199,16 @@ def init_session_state():
     # Preview state for adjusting scale/offset before saving
     if 'current_preview' not in st.session_state:
         st.session_state.current_preview = None
+
+    if 'active_sku_guard' not in st.session_state:
+        st.session_state.active_sku_guard = st.session_state.selected_sku
+
+
+def clear_product_transient_state() -> None:
+    """Clear SKU-bound UI state that must never leak between products."""
+    st.session_state.search_results = []
+    st.session_state.search_results_sku = None
+    st.session_state.current_preview = None
 
 
 def refresh_status_index() -> dict:
@@ -245,18 +278,52 @@ def download_and_process_image(
         True if successful
     """
     try:
+        if st.session_state.get("selected_sku") != sku:
+            logger.warning(
+                "Rejected stale image preparation. selected=%s requested=%s variant=%s",
+                st.session_state.get("selected_sku"),
+                sku,
+                variant,
+            )
+            st.error("El producto activo cambió. Volvé a elegir la imagen para el SKU actual.")
+            return False
+
         # Descargar imagen
         with st.spinner(f"Descargando imagen..."):
             image = st.session_state.processor.download_image(url)
 
             if image is None:
+                logger.warning(
+                    "Image download returned no image. sku=%s variant=%s origin=%s url=%s",
+                    sku,
+                    variant,
+                    origin,
+                    url,
+                )
                 st.error("❌ No se pudo descargar la imagen. Verificá la URL.")
                 return False
 
         # Validar tamaÃ±o
         is_valid, message = st.session_state.processor.validate_image_size(image)
         if not is_valid:
+            logger.warning(
+                "Image rejected by validation. sku=%s variant=%s origin=%s message=%s",
+                sku,
+                variant,
+                origin,
+                message,
+            )
             st.error(f"❌ {message}")
+            return False
+
+        if st.session_state.get("selected_sku") != sku:
+            logger.warning(
+                "Rejected downloaded image after SKU changed. selected=%s requested=%s variant=%s",
+                st.session_state.get("selected_sku"),
+                sku,
+                variant,
+            )
+            st.error("El producto activo cambió durante la descarga. Volvé a elegir la imagen.")
             return False
 
         # Prepare preview state instead of immediate save
@@ -273,12 +340,22 @@ def download_and_process_image(
         return True
 
     except Exception as e:
+        logger.exception(
+            "Image preparation crashed. sku=%s variant=%s origin=%s url=%s",
+            sku,
+            variant,
+            origin,
+            url,
+        )
         st.error(f"❌ Error: {str(e)}")
         return False
 
 
 def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
     try:
+        if st.session_state.get("selected_sku") != sku:
+            st.error("El producto activo cambió. Volvé a preparar la imagen desde Drive.")
+            return False
         gateway = GoogleDriveGateway(
             os.getenv("GOOGLE_APPLICATION_CREDENTIALS", ""),
             os.getenv("GOOGLE_DRIVE_FOLDER_ID", ""),
@@ -287,6 +364,13 @@ def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
             image = gateway.download_image(file_id)
         valid, message = st.session_state.processor.validate_image_size(image)
         if not valid:
+            logger.warning(
+                "Drive image rejected by validation. sku=%s variant=%s file_id=%s message=%s",
+                sku,
+                variant,
+                file_id,
+                message,
+            )
             st.error(message)
             return False
         st.session_state.current_preview = {
@@ -303,6 +387,15 @@ def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
     except (DriveConfigurationError, DriveAccessError) as exc:
         logger.warning("Google Drive image preparation failed: %s", exc)
         st.error(str(exc))
+        return False
+    except Exception as exc:
+        logger.exception(
+            "Unexpected Google Drive image preparation failure. sku=%s variant=%s file_id=%s",
+            sku,
+            variant,
+            file_id,
+        )
+        st.error(f"No se pudo preparar la imagen desde Drive: {exc}")
         return False
 
 
@@ -347,6 +440,16 @@ def render_preview_controls(context: str):
     pil = preview['pil']
     sku = preview['sku']
     variant = preview['variant']
+    if st.session_state.get("selected_sku") != sku:
+        logger.warning(
+            "Discarded stale preview. selected=%s preview_sku=%s variant=%s",
+            st.session_state.get("selected_sku"),
+            sku,
+            variant,
+        )
+        st.warning("Se descartó una previsualización vieja porque cambió el producto activo.")
+        st.session_state.current_preview = None
+        return
     if preview.get("origin") and preview["origin"] != context:
         return
     key_scope = f"{context}_{sku}_{variant}"
@@ -383,12 +486,17 @@ def render_preview_controls(context: str):
                     if success:
                         if variant == 'sku_1':
                             mini_path = output_dir / f"{sku}_mini.jpg"
-                            st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y)
+                            if not st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y):
+                                logger.error("Mini thumbnail creation failed. sku=%s file=%s", sku, mini_path.name)
+                                st.error("La imagen principal se guardó, pero no se pudo crear la miniatura.")
                         st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
                         st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": True})
                         st.success(f"✅ Imagen guardada: {output_path.name}")
                         st.session_state.current_preview = None
                         st.rerun()
+                    else:
+                        logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
+                        st.error("No se pudo procesar o guardar la imagen.")
                 if c_no.button("Cancelar", key=f"{key_scope}_cancel_overwrite"):
                     st.info("Operación cancelada.")
             else:
@@ -398,12 +506,17 @@ def render_preview_controls(context: str):
                 if success:
                     if variant == 'sku_1':
                         mini_path = output_dir / f"{sku}_mini.jpg"
-                        st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y)
+                        if not st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y):
+                            logger.error("Mini thumbnail creation failed. sku=%s file=%s", sku, mini_path.name)
+                            st.error("La imagen principal se guardó, pero no se pudo crear la miniatura.")
                     st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
                     st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": False})
                     st.success(f"✅ Imagen guardada: {output_path.name}")
                     st.session_state.current_preview = None
                     st.rerun()
+                else:
+                    logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
+                    st.error("No se pudo procesar o guardar la imagen.")
     with col_b:
         if st.button("Cancelar", key=f"{key_scope}_cancel"):
             st.session_state.current_preview = None
@@ -585,8 +698,7 @@ def render_sidebar():
         label = f"{badge}{sku} - {name[:42]}"
         if st.sidebar.button(label, key=f"sid_{sku}", use_container_width=True):
             if st.session_state.selected_sku != sku:
-                st.session_state.search_results = []
-                st.session_state.current_preview = None
+                clear_product_transient_state()
             st.session_state.selected_sku = sku
             st.rerun()
 
@@ -599,6 +711,10 @@ def render_main_content():
         return
     
     sku = st.session_state.selected_sku
+    if st.session_state.get("active_sku_guard") != sku:
+        clear_product_transient_state()
+        st.session_state.active_sku_guard = sku
+
     prod_status = get_product_status(sku)
     
     if prod_status["product"] is None:
@@ -715,6 +831,7 @@ def render_main_content():
 
                     if cached:
                         st.session_state.search_results = cached
+                        st.session_state.search_results_sku = sku
                         st.info(f"📦 Resultados del caché ({len(cached)} imágenes)")
                     else:
                         # Buscar en DDG con la profundidad elegida
@@ -728,6 +845,7 @@ def render_main_content():
                             st.session_state.storage.cache_search_results(cache_key, results)
                             st.session_state.storage.save_candidatos_for_sku(sku, results)
                             st.session_state.search_results = results
+                            st.session_state.search_results_sku = sku
                             st.success(f"✅ Encontradas {len(results)} imágenes")
                         else:
                             st.warning("No se encontraron imágenes")
@@ -735,12 +853,16 @@ def render_main_content():
         with col2:
             if st.button("🔄 Limpiar", use_container_width=True):
                 st.session_state.search_results = []
+                st.session_state.search_results_sku = None
                 st.rerun()
 
         preview_slot = st.container()
 
         # --- Mostrar resultados ---
-        if st.session_state.search_results:
+        if (
+            st.session_state.search_results
+            and st.session_state.get("search_results_sku") == sku
+        ):
             st.subheader(f"Candidatos ({len(st.session_state.search_results)})")
             
             # Grid de imÃ¡genes
@@ -843,7 +965,13 @@ def render_main_content():
         if uploaded_file:
             from PIL import Image
 
-            image = Image.open(uploaded_file)
+            try:
+                image = Image.open(uploaded_file)
+                image.load()
+            except Exception as exc:
+                logger.warning("Uploaded image could not be opened. sku=%s error=%s", sku, exc)
+                st.error(f"No se pudo abrir la imagen subida: {exc}")
+                return
             st.image(image, caption="Imagen seleccionada", use_container_width=True)
 
             # Prepare preview state for uploaded image
@@ -925,8 +1053,13 @@ def render_main_content():
                         columns = st.columns(4)
                         for column, item in zip(columns, drive_matches[row_start:row_start + 4]):
                             with column:
-                                if item.get("thumbnailLink"):
-                                    st.image(item["thumbnailLink"], use_container_width=True)
+                                preview_payload = cached_drive_preview(
+                                    credentials, folder_id, item["id"]
+                                )
+                                if preview_payload:
+                                    st.image(preview_payload, use_container_width=True)
+                                else:
+                                    st.warning("No se pudo cargar la previsualización desde Drive.")
                                 st.write(item.get("name", "Sin nombre"))
                                 st.caption(f"Carpeta: {folder_id}")
                                 st.caption(f"Coincidencia: {item.get('match_score', 0):.0%}")
@@ -939,6 +1072,7 @@ def render_main_content():
                                     f"Preparar {variant[-1]}",
                                     key=f"drive_{sku}_use_{item['id']}",
                                     use_container_width=True,
+                                    disabled=not bool(preview_payload),
                                 ):
                                     prepare_drive_image(item["id"], sku, variant)
                 if st.session_state.current_preview:

@@ -35,6 +35,17 @@ def test_adult_and_contaminated_domains_are_always_blocked():
     assert not DDGImageSearcher._is_relevant(bad, "Philips 221V8")
 
 
+def test_non_adult_offtopic_words_are_penalties_not_hard_blocks():
+    candidate = {
+        "title": "Philips 221V8 monitor from women owned electronics shop",
+        "page_url": "https://shop.example/philips-221v8",
+        "source": "shop.example",
+        "image_url": "https://shop.example/221v8.jpg",
+    }
+    assert not DDGImageSearcher._is_blocked(candidate)
+    assert DDGImageSearcher._is_relevant(candidate, "Philips 221V8")
+
+
 def test_search_forces_bing_and_filters_before_returning():
     searcher = DDGImageSearcher(max_results=10)
     calls = []
@@ -64,4 +75,3 @@ def test_search_forces_bing_and_filters_before_returning():
     assert [result["title"] for result in results] == ["Philips 221V8 Monitor"]
     assert calls[0]["backend"] == "bing"
     assert calls[0]["safesearch"] == "on"
-

@@ -12,7 +12,7 @@ from typing import Dict, Iterable, List, Optional
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
@@ -134,7 +134,7 @@ class GoogleDriveGateway:
             buffer.seek(0)
             image = Image.open(buffer)
             image.load()
-            return image
+            return ImageOps.exif_transpose(image)
         except DriveAccessError:
             raise
         except Exception as exc:
