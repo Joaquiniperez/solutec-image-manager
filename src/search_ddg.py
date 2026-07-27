@@ -11,7 +11,7 @@ from src.official_sources import RaptorOfficialSource
 
 logger = logging.getLogger(__name__)
 
-SEARCH_CACHE_VERSION = "safe-v4-official-units"
+SEARCH_CACHE_VERSION = "safe-v5-official-multi"
 
 
 class DDGImageSearcher:
@@ -37,8 +37,28 @@ class DDGImageSearcher:
         "xhamster", "pornhub", "redtube", "xnxx", "xvideos", "pictoa",
         "coedcherry", "pinterest", "pinimg",
     }
+    BRAND_OFFICIAL_DOMAINS = {
+        "adata": ["adata.com"],
+        "asus": ["asus.com", "rog.asus.com"],
+        "genius": ["geniusnet.com"],
+        "kingston": ["kingston.com"],
+        "logitech": ["logitech.com", "logitechg.com"],
+        "philips": ["philips.com"],
+        "raptor": ["raptor-gaming.com.ar"],
+        "razer": ["razer.com"],
+        "redragon": ["redragonzone.com", "redragonshop.com"],
+        "samsung": ["samsung.com"],
+        "sandisk": ["sandisk.com", "westerndigital.com"],
+        "seagate": ["seagate.com"],
+        "trust": ["trust.com"],
+        "western": ["westerndigital.com"],
+        "wd": ["westerndigital.com"],
+        "xpg": ["xpg.com", "adata.com"],
+    }
     OFFICIAL_DOMAINS = {
-        "raptor-gaming.com.ar",
+        domain
+        for domains in BRAND_OFFICIAL_DOMAINS.values()
+        for domain in domains
     }
     GENERIC_TERMS = {
         "monitor", "teclado", "mouse", "producto", "product", "imagen", "image",
@@ -59,14 +79,24 @@ class DDGImageSearcher:
     def _build_queries(self, base: str) -> List[str]:
         """Return the ordered list of ecommerce-oriented queries for a base term."""
         q = self.sanitize_query(base)
+        query_tokens = set(q.lower().split())
+        official_domains = [
+            domain
+            for brand, domains in self.BRAND_OFFICIAL_DOMAINS.items()
+            if brand in query_tokens
+            for domain in domains
+        ]
         queries = [
-            f"{q} site:raptor-gaming.com.ar",
-            f"{q} product",
             f"{q} official",
+            f"{q} official product image",
+            f"{q} producto oficial",
+            f"{q} product",
             f"{q} ecommerce",
             f"{q} ficha técnica",
             f"{q} comprar",
         ]
+        for domain in reversed(official_domains):
+            queries.insert(0, f"{q} site:{domain}")
         return queries
 
     @staticmethod
@@ -130,9 +160,9 @@ class DDGImageSearcher:
             title_key = re.sub(r"\W+", " ", it.get("title", "").lower()).strip()
             if not url_key and not title_key:
                 continue
-            if (url_key and url_key in seen_urls) or (
-                title_key and title_key in seen_titles
-            ):
+            if url_key and url_key in seen_urls:
+                continue
+            if not url_key and title_key and title_key in seen_titles:
                 continue
             if url_key:
                 seen_urls.add(url_key)
@@ -228,7 +258,10 @@ class DDGImageSearcher:
                         'title': result.get('title', '')[:200],
                         'image_url': result.get('image', ''),
                         'page_url': result.get('url', result.get('source', '')),
-                        'source': result.get('source', '')[:200]
+                        'source': (
+                            result.get('source')
+                            or urlparse(result.get('url', '')).netloc
+                        )[:200]
                     }
                     if image_data['image_url']:
                         results.append(image_data)

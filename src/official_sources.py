@@ -143,7 +143,9 @@ class RaptorOfficialSource:
                 page_url = urljoin(RAPTOR_BASE_URL, link["href"])
                 detail_html = self._get(page_url)
                 required_tokens = distinctive_numeric_tokens(link["title"])
-                for image in extract_html_images(detail_html, page_url):
+                for image_index, image in enumerate(
+                    extract_html_images(detail_html, page_url), start=1
+                ):
                     image_url = image["image_url"]
                     if image_url in seen:
                         continue
@@ -155,7 +157,7 @@ class RaptorOfficialSource:
                             continue
                     results.append(
                         {
-                            "title": title[:200],
+                            "title": f"{title} - oficial {image_index}"[:200],
                             "image_url": image_url,
                             "page_url": page_url,
                             "source": self.source_name,

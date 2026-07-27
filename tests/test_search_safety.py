@@ -77,6 +77,26 @@ def test_search_forces_bing_and_filters_before_returning():
     assert calls[0]["safesearch"] == "on"
 
 
+def test_search_uses_page_domain_when_source_is_missing():
+    searcher = DDGImageSearcher(max_results=10)
+
+    class FakeDDGS:
+        def images(self, **kwargs):
+            return [
+                {
+                    "title": "Logitech MX Master 3",
+                    "image": "https://assets.logitech.com/mx.png",
+                    "url": "https://www.logitech.com/en-us/products/mice/mx-master-3.html",
+                    "source": "",
+                },
+            ]
+
+    searcher.ddgs = FakeDDGS()
+    results = searcher.search_images("Mouse Logitech MX Master 3")
+
+    assert results[0]["source"] == "www.logitech.com"
+
+
 def test_raptor_official_source_is_prioritized_without_ddg_noise():
     searcher = DDGImageSearcher(max_results=10)
 
@@ -106,3 +126,43 @@ def test_raptor_official_source_is_prioritized_without_ddg_noise():
     assert results
     assert results[0]["source"] == "raptor-gaming.com.ar"
     assert "official_domain" in results[0]["reasons"]
+
+
+def test_dedupe_keeps_distinct_urls_with_same_title():
+    searcher = DDGImageSearcher()
+
+    results = searcher._dedupe_keep_first(
+        [
+            {"title": "Same product", "image_url": "https://official.test/a.jpg"},
+            {"title": "Same product", "image_url": "https://official.test/b.jpg"},
+            {"title": "Same product", "image_url": "https://official.test/a.jpg"},
+        ]
+    )
+
+    assert [result["image_url"] for result in results] == [
+        "https://official.test/a.jpg",
+        "https://official.test/b.jpg",
+    ]
+
+
+def test_raptor_site_query_is_only_used_for_raptor_products():
+    searcher = DDGImageSearcher()
+
+    assert searcher._build_queries("DDR4 8GB RAPTOR 3200MHZ LEGACY")[0].endswith(
+        "site:raptor-gaming.com.ar"
+    )
+    assert "raptor-gaming.com.ar" not in searcher._build_queries(
+        "Monitor Philips 221V8"
+    )[0]
+
+
+def test_known_brands_start_with_official_site_queries():
+    searcher = DDGImageSearcher()
+
+    assert searcher._build_queries("Mouse Logitech MX Master 3")[0].endswith(
+        "site:logitech.com"
+    )
+    assert searcher._build_queries("Teclado Redragon Kumara")[0].endswith(
+        "site:redragonzone.com"
+    )
+    assert searcher._build_queries("SSD ADATA SU650")[0].endswith("site:adata.com")
