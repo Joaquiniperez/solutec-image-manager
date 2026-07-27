@@ -6,7 +6,12 @@ from src.database import Database
 from src.google_sheets import normalize_header
 from src.image_processing import ImageProcessor
 from src.product_loader import ProductLoader
-from src.workflow import expected_filename
+from src.workflow import (
+    assigned_inventory,
+    combined_image_status,
+    expected_filename,
+    image_status,
+)
 
 
 def test_expected_filenames():
@@ -80,6 +85,31 @@ def test_queue_uses_stock_web_and_missing_main(tmp_path: Path):
     )
     loader = ProductLoader(str(csv))
     assert [p["SKU"] for p in loader.get_work_queue()] == ["A"]
+
+
+def test_catalog_assigned_images_keep_stock_products_out_of_pending(tmp_path: Path):
+    csv = tmp_path / "products.csv"
+    csv.write_text(
+        "SKU,NOMBRE DEL PRODUCTO,Stock Web,Miniatura (300X300),Foto 1 (1200x1200)\n"
+        "A,Con imagen asignada,2,A_mini.jpg,A_1.jpg\n"
+        "B,Sin imagen asignada,2,,\n"
+        "C,Sin stock ni imagen,0,,\n",
+        encoding="utf-8",
+    )
+    loader = ProductLoader(str(csv))
+    products = {product["SKU"]: product for product in loader.get_all_products()}
+    empty_local = {
+        "mini": None,
+        "sku_1": None,
+        "sku_2": None,
+        "sku_3": None,
+        "sku_4": None,
+    }
+
+    assert image_status(assigned_inventory(products["A"])) == "imagenes_generadas"
+    assert combined_image_status(empty_local, products["A"]) == "imagenes_generadas"
+    assert combined_image_status(empty_local, products["B"]) == "pendiente"
+    assert [product["SKU"] for product in loader.get_work_queue()] == ["B"]
 
 
 def test_database_sync_and_audit(tmp_path: Path):

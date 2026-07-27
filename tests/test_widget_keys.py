@@ -48,3 +48,9 @@ def test_search_results_are_bound_to_active_sku():
     assert "clear_product_transient_state()" in SOURCE
     assert 'st.session_state.search_results_sku = sku' in SOURCE
     assert 'st.session_state.get("search_results_sku") == sku' in SOURCE
+
+
+def test_sidebar_badges_use_computed_product_status_not_local_estado_only():
+    assert 'display_products.append((p, prod_status))' in SOURCE
+    assert 'visible_status = prod_status["status"]' in SOURCE
+    assert "visible_status = effective_status(estado.get" not in SOURCE

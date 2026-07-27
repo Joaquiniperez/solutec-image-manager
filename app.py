@@ -43,6 +43,8 @@ from config import (
     get_productos_path,
 )
 from src.workflow import (
+    assigned_inventory,
+    combined_image_status,
     effective_status,
     export_data_map_1,
     export_output_csv_updates,
@@ -225,6 +227,13 @@ def refresh_status_index() -> dict:
         }
         inventory = file_inventory(sku, images_dir)
         physical = image_status(inventory)
+        assigned = assigned_inventory(product)
+        catalog_or_local = combined_image_status(inventory, product)
+        visible_image_status = (
+            "sin_stock"
+            if catalog_or_local == "pendiente" and product.get("HAS_STOCK") != "1"
+            else catalog_or_local
+        )
         index[sku] = {
             "estado": state,
             "product": product,
@@ -232,8 +241,12 @@ def refresh_status_index() -> dict:
             "mini_exists": bool(inventory.get("mini")),
             "has_any_image": any(inventory.values()),
             "inventory": inventory,
-            "image_status": physical,
-            "status": effective_status(physical, state.get("workflow_status", "")),
+            "assigned_inventory": assigned,
+            "local_image_status": physical,
+            "image_status": visible_image_status,
+            "status": effective_status(
+                visible_image_status, state.get("workflow_status", "")
+            ),
         }
     st.session_state.status_index = index
     return index
@@ -247,6 +260,8 @@ def get_product_status(sku: str) -> dict:
             "estado": {},
             "product": st.session_state.loader.get_product_by_sku(sku),
             "inventory": {},
+            "assigned_inventory": {},
+            "local_image_status": "pendiente",
             "image_status": "pendiente",
             "status": "pendiente",
         },
@@ -624,8 +639,9 @@ def render_sidebar():
             "Cola de trabajo",
             "Todos",
             "Pendientes",
+            "Sin stock",
             "Parcial",
-            "Imagenes generadas",
+            "Con imagen asignada",
             "Listo FileZilla",
             "Subido FileZilla",
             "Actualizado output_csv",
@@ -659,9 +675,11 @@ def render_sidebar():
             ok = True
         elif filter_opt == 'Pendientes':
             ok = (status == 'pendiente')
+        elif filter_opt == 'Sin stock':
+            ok = (status == 'sin_stock')
         elif filter_opt == 'Parcial':
             ok = (status == 'parcial')
-        elif filter_opt == 'Imagenes generadas':
+        elif filter_opt == 'Con imagen asignada':
             ok = (status == 'imagenes_generadas')
         elif filter_opt == 'Listo FileZilla':
             ok = (status == 'listo_filezilla')
@@ -677,16 +695,17 @@ def render_sidebar():
             ok = True
 
         if ok and matches_search(p, search_q):
-            display_products.append((p, estado))
+            display_products.append((p, prod_status))
 
     st.sidebar.write(f"**Resultados: {len(display_products)}**")
 
-    for p, estado in display_products:
+    for p, prod_status in display_products:
         sku = p['SKU']
         name = p['PRODUCTO']
-        visible_status = effective_status(estado.get('status', 'pendiente'), estado.get('workflow_status', ''))
+        visible_status = prod_status["status"]
         badge = {
             "pendiente": "",
+            "sin_stock": "[SIN STOCK] ",
             "parcial": "[P] ",
             "imagenes_generadas": "[IMG] ",
             "listo_filezilla": "[LISTO] ",
@@ -738,7 +757,8 @@ def render_main_content():
     
     with col2:
         status_labels = {
-            "imagenes_generadas": ("OK", "Imagenes generadas"),
+            "imagenes_generadas": ("OK", "Con imagen asignada"),
+            "sin_stock": ("-", "Sin stock"),
             "listo_filezilla": ("OK", "Listo FileZilla"),
             "subido_filezilla": ("OK", "Subido FileZilla"),
             "actualizado_output_csv": ("OK", "Actualizado output_csv"),
@@ -749,7 +769,7 @@ def render_main_content():
         }
         status_emoji, status_text = status_labels.get(prod_status["status"], ("...", "Pendiente"))
         st.metric("Estado", f"{status_emoji} {status_text}")
-        st.caption(f"Imagenes: {prod_status['image_status']}")
+        st.caption(f"Imágenes: {prod_status['image_status']}")
     
     st.divider()
 
@@ -767,7 +787,7 @@ def render_main_content():
             st.success("✅ Producto guardado")
 
     with action_col2:
-        if st.button("Listo FileZilla", use_container_width=True, disabled=prod_status["image_status"] != "imagenes_generadas"):
+        if st.button("Listo FileZilla", use_container_width=True, disabled=prod_status["local_image_status"] != "imagenes_generadas"):
             estado = st.session_state.storage.get_product_estado(sku)
             estado['workflow_status'] = 'listo_filezilla'
             st.session_state.storage.update_product_estado(sku, estado)
@@ -1085,10 +1105,17 @@ def render_main_content():
     with tab5:
         st.subheader("Imágenes aprobadas para este SKU")
         display_image_preview(sku, "approved")
-        st.markdown("**Archivos requeridos para pasar a FileZilla**")
+        st.markdown("**Archivos locales requeridos para pasar a FileZilla**")
         req_col1, req_col2 = st.columns(2)
         req_col1.write(f"Imagen principal: {'OK' if prod_status['inventory'].get('sku_1') else 'Falta'}")
         req_col2.write(f"Miniatura: {'OK' if prod_status['inventory'].get('mini') else 'Falta'}")
+        assigned = prod_status.get("assigned_inventory", {})
+        if assigned.get("sku_1") or assigned.get("mini"):
+            st.caption(
+                "Este producto ya tiene imágenes asignadas en Sheets: "
+                f"principal={assigned.get('sku_1') or 'sin dato'}, "
+                f"mini={assigned.get('mini') or 'sin dato'}."
+            )
 
         if st.button(
             "Abrir carpeta de imagenes",
@@ -1254,7 +1281,7 @@ def main():
     # ============ Footer con EstadÃ­sticas ============
     st.divider()
     
-    imagenes_generadas = get_products_by_status("imagenes_generadas")
+    imagenes_asignadas = get_products_by_status("imagenes_generadas")
     parciales = get_products_by_status("parcial")
     pendientes = get_products_by_status("pendiente")
     exportables = get_exportable_products()
@@ -1266,7 +1293,7 @@ def main():
         st.metric("Total Productos", len(all_products))
     
     with col2:
-        st.metric("Imagenes generadas", len(imagenes_generadas), f"{len(imagenes_generadas)*100//total_products}%")
+        st.metric("Con imagen asignada", len(imagenes_asignadas), f"{len(imagenes_asignadas)*100//total_products}%")
     
     with col3:
         st.metric("🟡 Parciales", len(parciales), f"{len(parciales)*100//total_products}%")

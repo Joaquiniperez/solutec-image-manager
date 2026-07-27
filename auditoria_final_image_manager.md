@@ -344,3 +344,32 @@ Image download failed for https://example.test/image.jpg: simulated network time
 ## Estado final
 
 La app queda lista para validación diaria real desde el código fuente: tests completos pasan, smoke pipeline pasa, arranque Streamlit responde HTTP 200, error de red simulado se maneja sin caída, y no quedan hallazgos abiertos de severidad alta/media en el alcance auditado.
+
+## Addendum 2026-07-27 — regla real de pendientes
+
+Después de publicar `v1.1.4` se detectó una brecha de regla de negocio: la UI calculaba “pendiente” usando solo archivos locales en `output/imagenes_aprobadas`, sin considerar imágenes ya asignadas desde Google Sheets/`output_csv`.
+
+Corrección aplicada para `v1.1.5`:
+
+- `Pendientes` ahora equivale a productos con stock y sin imagen principal asignada.
+- Productos con `Foto 1`/`Miniatura` ya informadas en Sheets dejan de aparecer como pendientes aunque no tengan archivo local generado por la app.
+- Productos sin stock y sin imagen aparecen como `Sin stock`.
+- `Listo FileZilla` sigue exigiendo archivos locales generados, porque ese flujo sí depende de lo producido por la app.
+
+Validación con catálogo real local al momento del fix:
+
+```text
+Con imagen asignada: 1662
+Sin stock: 303
+Pendientes reales: 17
+Cola de trabajo: 17
+```
+
+Tests de regresión agregados:
+
+```text
+pytest: 32 passed
+smoke_pipeline: OK
+compileall: OK
+Streamlit HTTP 200
+```

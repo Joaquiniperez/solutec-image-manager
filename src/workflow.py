@@ -12,6 +12,7 @@ import pandas as pd
 IMAGE_VARIANTS = ["sku_1", "sku_2", "sku_3", "sku_4"]
 WORKFLOW_STATES = [
     "pendiente",
+    "sin_stock",
     "parcial",
     "imagenes_generadas",
     "listo_filezilla",
@@ -52,6 +53,30 @@ def image_status(inventory: Dict[str, Optional[str]]) -> str:
     if has_any:
         return "parcial"
     return "pendiente"
+
+
+def assigned_inventory(product: Dict[str, str]) -> Dict[str, Optional[str]]:
+    """Return image inventory already assigned in the source catalog/Sheets row."""
+    return {
+        "mini": product.get("MINIATURA_ORIG") or None,
+        "sku_1": product.get("IMAGEN_1_ORIG") or None,
+        "sku_2": product.get("IMAGEN_2_ORIG") or None,
+        "sku_3": product.get("IMAGEN_3_ORIG") or None,
+        "sku_4": product.get("IMAGEN_4_ORIG") or None,
+    }
+
+
+def combined_image_status(
+    local_inventory: Dict[str, Optional[str]], product: Dict[str, str]
+) -> str:
+    """
+    Return product image status considering local generated files first, then
+    images already assigned in the source Sheets/catalog row.
+    """
+    local_status = image_status(local_inventory)
+    if local_status != "pendiente":
+        return local_status
+    return image_status(assigned_inventory(product))
 
 
 def effective_status(image_state: str, workflow_state: str = "") -> str:
