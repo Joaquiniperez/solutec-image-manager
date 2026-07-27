@@ -11,7 +11,7 @@ from src.official_sources import RaptorOfficialSource
 
 logger = logging.getLogger(__name__)
 
-SEARCH_CACHE_VERSION = "safe-v3-official"
+SEARCH_CACHE_VERSION = "safe-v4-official-units"
 
 
 class DDGImageSearcher:

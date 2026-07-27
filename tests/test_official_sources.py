@@ -55,3 +55,8 @@ def test_distinctive_numeric_tokens_identify_product_variants():
         "16gb",
         "3200",
     }
+    assert distinctive_numeric_tokens("DDR4 8GB RAPTOR 3200MHZ LEGACY") == {
+        "ddr4",
+        "8gb",
+        "3200",
+    }

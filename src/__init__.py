@@ -1,5 +1,5 @@
 """Solutec Image Manager - Package initialization."""
 
-__version__ = "1.1.6"
+__version__ = "1.1.7"
 __author__ = "Solutec"
 __description__ = "Image management application for ecommerce products"

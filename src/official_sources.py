@@ -63,11 +63,22 @@ def extract_html_images(page_html: str, base_url: str) -> List[Dict[str, str]]:
 
 def distinctive_numeric_tokens(value: str) -> set[str]:
     """Tokens like 16gb, ddr4, 3200, m68 that disambiguate product variants."""
-    return {
-        token
-        for token in normalize_text(value).split()
-        if any(char.isdigit() for char in token) and len(token) >= 2
-    }
+    tokens: set[str] = set()
+    for token in normalize_text(value).split():
+        if not any(char.isdigit() for char in token) or len(token) < 2:
+            continue
+        compact_unit = re.fullmatch(
+            r"(\d+)(mhz|ghz|gb|tb|mb|w|mm|dpi|hz)", token
+        )
+        if compact_unit:
+            unit = compact_unit.group(2)
+            if unit in {"mhz", "ghz", "hz"}:
+                tokens.add(compact_unit.group(1))
+            else:
+                tokens.add(token)
+            continue
+        tokens.add(token)
+    return tokens
 
 
 class RaptorOfficialSource:
