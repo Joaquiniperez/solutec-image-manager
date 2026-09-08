@@ -199,12 +199,3 @@ class ImageProcessor:
         except Exception as e:
             logger.exception("Thumbnail creation failed")
             return False
-
-    def load_image_for_preview(self, image_path: Path) -> Optional[Image.Image]:
-        try:
-            if not image_path.exists():
-                return None
-            return ImageOps.exif_transpose(Image.open(image_path))
-        except Exception as e:
-            logger.warning("Image preview load failed for %s: %s", image_path, e)
-            return None

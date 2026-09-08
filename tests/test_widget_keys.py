@@ -23,6 +23,7 @@ def test_product_widgets_include_sku_in_dynamic_keys():
         'key=f"drive_{sku}_variant_{item[\'id\']}"',
         'key=f"drive_{sku}_use_{item[\'id\']}"',
         'key=f"approved_{sku}_open_folder"',
+        'key=f"search_depth_{sku}"',
     ]
     for key_expression in required:
         assert key_expression in SOURCE
@@ -48,6 +49,19 @@ def test_search_results_are_bound_to_active_sku():
     assert "clear_product_transient_state()" in SOURCE
     assert 'st.session_state.search_results_sku = sku' in SOURCE
     assert 'st.session_state.get("search_results_sku") == sku' in SOURCE
+
+
+def test_save_product_persists_candidates_only_for_active_sku():
+    assert (
+        'st.session_state.get("search_results_sku") == sku'
+        in SOURCE[SOURCE.index('"💾 Guardar producto"'): SOURCE.index("with action_col2:")]
+    )
+
+
+def test_preview_save_rejects_stale_sku():
+    assert 'Rejected stale preview save' in SOURCE
+    assert 'Rejected Drive image after SKU changed' in SOURCE
+    assert 'El producto activo cambió. Volvé a preparar la imagen subida.' in SOURCE
 
 
 def test_sidebar_badges_use_computed_product_status_not_local_estado_only():

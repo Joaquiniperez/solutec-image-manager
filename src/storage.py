@@ -29,7 +29,6 @@ class StorageManager:
         self.cache_file = self.data_dir / "cache_busquedas.json"
         self.candidatos_file = self.data_dir / "candidatos.json"
         self._lock = threading.RLock()
-        self._memory_cache: Dict[Path, Dict[str, Any]] = {}
         self.database = database or Database(str(self.data_dir / "solutec.db"))
         
         # Asegurar que los archivos existan
@@ -82,20 +81,9 @@ class StorageManager:
         """Load workflow state from SQLite, the single source of truth."""
         return self.database.load_workflow()
     
-    def save_estado(self, estado: Dict[str, Any]):
-        """Save image processing state."""
-        for sku, state in estado.items():
-            self.database.upsert_workflow(sku, state)
-    
     def _default_product_estado(self) -> Dict[str, Any]:
         """Default state for a product."""
         return build_default_estado()
-
-    def _approved_filename(self, sku: str, variant: str) -> str:
-        """Return expected approved image filename for a SKU variant."""
-        if variant == "mini":
-            return f"{sku}_mini.jpg"
-        return f"{sku}_{variant[-1]}.jpg"
 
     def _physical_estado_for_sku(self, sku: str) -> Dict[str, Any]:
         """Calculate product image state from files on disk."""

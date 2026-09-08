@@ -195,9 +195,6 @@ def init_session_state():
     if 'search_results_sku' not in st.session_state:
         st.session_state.search_results_sku = None
     
-    if 'selected_candidate' not in st.session_state:
-        st.session_state.selected_candidate = None
-    
     # Preview state for adjusting scale/offset before saving
     if 'current_preview' not in st.session_state:
         st.session_state.current_preview = None
@@ -377,6 +374,15 @@ def prepare_drive_image(file_id: str, sku: str, variant: str) -> bool:
         )
         with st.spinner("Descargando imagen desde Google Drive..."):
             image = gateway.download_image(file_id)
+        if st.session_state.get("selected_sku") != sku:
+            logger.warning(
+                "Rejected Drive image after SKU changed. selected=%s requested=%s file_id=%s",
+                st.session_state.get("selected_sku"),
+                sku,
+                file_id,
+            )
+            st.error("El producto activo cambió durante la descarga. Volvé a preparar la imagen.")
+            return False
         valid, message = st.session_state.processor.validate_image_size(image)
         if not valid:
             logger.warning(
@@ -489,6 +495,17 @@ def render_preview_controls(context: str):
     col_a, col_b = st.columns(2)
     with col_a:
         if st.button(f"Guardar como {variant[-1]}", key=f"{key_scope}_save"):
+            if st.session_state.get("selected_sku") != sku:
+                logger.warning(
+                    "Rejected stale preview save. selected=%s preview_sku=%s variant=%s",
+                    st.session_state.get("selected_sku"),
+                    sku,
+                    variant,
+                )
+                st.error("El producto activo cambió. No se guardó la imagen.")
+                st.session_state.current_preview = None
+                st.rerun()
+                return
             output_dir = get_images_dir()
             output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
             if output_path.exists():
@@ -781,7 +798,10 @@ def render_main_content():
             estado['BUSQUEDA'] = st.session_state.get(temp_busqueda_key, product.get('BUSQUEDA', ''))
             st.session_state.storage.update_product_estado(sku, estado)
             # Persist candidatos if present
-            if st.session_state.search_results:
+            if (
+                st.session_state.search_results
+                and st.session_state.get("search_results_sku") == sku
+            ):
                 st.session_state.storage.save_candidatos_for_sku(sku, st.session_state.search_results)
             st.session_state.audit.record("save_product", sku, {"search": estado.get("BUSQUEDA", "")})
             st.success("✅ Producto guardado")
@@ -832,7 +852,13 @@ def render_main_content():
         )
 
         # Selector de profundidad
-        depth_label = st.radio("Profundidad de búsqueda", options=['Búsqueda rápida', 'Búsqueda amplia', 'Búsqueda profunda'], index=0, horizontal=True)
+        depth_label = st.radio(
+            "Profundidad de búsqueda",
+            options=['Búsqueda rápida', 'Búsqueda amplia', 'Búsqueda profunda'],
+            index=0,
+            horizontal=True,
+            key=f"search_depth_{sku}",
+        )
         depth_map = {'Búsqueda rápida': 1, 'Búsqueda amplia': 3, 'Búsqueda profunda': 5}
         depth = depth_map.get(depth_label, 1)
 
@@ -1007,6 +1033,9 @@ def render_main_content():
                     "Preparar previsualización",
                     key=f"upload_{sku}_prepare",
                 ):
+                    if st.session_state.get("selected_sku") != sku:
+                        st.error("El producto activo cambió. Volvé a preparar la imagen subida.")
+                        return
                     st.session_state.current_preview = {
                         'pil': image,
                         'sku': sku,
