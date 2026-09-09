@@ -165,15 +165,20 @@ class Database:
         return self._workflow_row_to_state(row) if row else {}
 
     def upsert_workflow(self, sku: str, state: Dict) -> None:
+        with self.connect() as db:
+            self._upsert_workflow(db, sku, state)
+
+    @staticmethod
+    def _upsert_workflow(db: sqlite3.Connection, sku: str, state: Dict) -> None:
+        """Write a state using the caller's transaction."""
         now = utc_now()
         workflow_status = state.get("workflow_status") or state.get("status") or "pendiente"
-        with self.connect() as db:
-            db.execute(
+        db.execute(
                 """INSERT OR IGNORE INTO products(sku,name,updated_at)
                    VALUES(?,?,?)""",
                 (sku, sku, now),
             )
-            db.execute(
+        db.execute(
                 """INSERT INTO workflow(
                     sku,status,mini,image_1,image_2,image_3,image_4,
                     filezilla_uploaded,output_csv_updated,data_map_mapped,
@@ -208,33 +213,43 @@ class Database:
             )
 
     def migrate_legacy_json(self, json_path: Path) -> int:
+        """Import absent workflow rows once, without modifying the legacy source.
+
+        SQLite is authoritative for every existing SKU. The marker and all
+        imported rows are committed together, so interrupted imports can retry.
+        """
         marker = "legacy_estado_imagenes_migrated"
         with self.connect() as db:
             if db.execute("SELECT 1 FROM metadata WHERE key=?", (marker,)).fetchone():
                 return 0
+        try:
+            payload = json.loads(json_path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return 0
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            logger.warning("Legacy workflow JSON could not be read; source preserved for retry")
+            return 0
+        if not isinstance(payload, dict) or any(
+            not sku.strip() or not isinstance(state, dict)
+            for sku, state in payload.items()
+        ):
+            logger.warning("Invalid legacy workflow JSON; source preserved for retry")
+            return 0
+
         imported = 0
-        if json_path.exists():
-            try:
-                payload = json.loads(json_path.read_text(encoding="utf-8"))
-                if isinstance(payload, dict):
-                    for sku, state in payload.items():
-                        if isinstance(state, dict):
-                            self.upsert_workflow(str(sku), state)
-                            imported += 1
-            except json.JSONDecodeError:
-                corrupt = json_path.with_name(
-                    f"{json_path.name}.corrupt.{utc_now().replace(':', '-')}"
-                )
-                try:
-                    json_path.replace(corrupt)
-                except OSError:
-                    logger.exception("Could not preserve corrupt legacy workflow JSON")
-                logger.error("Corrupt legacy workflow JSON moved to %s", corrupt)
-            except OSError:
-                logger.exception("Could not read legacy workflow JSON")
         with self.connect() as db:
+            # Prevent another importer/writer inserting a SKU between checking
+            # its presence and writing the legacy state.
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM metadata WHERE key=?", (marker,)).fetchone():
+                return 0
+            for sku, state in payload.items():
+                if db.execute("SELECT 1 FROM workflow WHERE sku=?", (sku,)).fetchone():
+                    continue
+                self._upsert_workflow(db, sku, state)
+                imported += 1
             db.execute(
-                "INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                "INSERT INTO metadata(key,value) VALUES(?,?)",
                 (marker, utc_now()),
             )
         return imported
