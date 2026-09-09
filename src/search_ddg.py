@@ -11,7 +11,7 @@ from src.official_sources import RaptorOfficialSource
 
 logger = logging.getLogger(__name__)
 
-SEARCH_CACHE_VERSION = "safe-v5-official-multi"
+SEARCH_CACHE_VERSION = "safe-v6-product-identity"
 
 
 class DDGImageSearcher:
@@ -105,22 +105,75 @@ class DDGImageSearcher:
         return " ".join(re.findall(r"[A-Za-zÀ-ÿ0-9]+", str(value or ""))).strip()
 
     @classmethod
-    def _distinctive_tokens(cls, value: str) -> List[str]:
-        tokens = [token.lower() for token in re.findall(r"[A-Za-z0-9]+", value)]
-        model_tokens = [
+    def _normalized_tokens(cls, value: str) -> List[str]:
+        value = re.sub(
+            r"(\d)[\s_-]+(mhz|ghz|gb|tb|mb|hz)\b", r"\1\2",
+            str(value or "").lower(),
+        )
+        return re.findall(r"[a-z0-9]+", value)
+
+    @staticmethod
+    def _is_specification(token: str) -> bool:
+        return bool(re.fullmatch(
+            r"(?:g?ddr\d+|\d+(?:mhz|ghz|hz|gb|tb|mb|w|mm|dpi|p))", token
+        ))
+
+    @classmethod
+    def _model_tokens(cls, value: str) -> List[str]:
+        return [
             token
-            for token in tokens
+            for token in cls._normalized_tokens(value)
             if len(token) >= 4
             and any(char.isalpha() for char in token)
             and any(char.isdigit() for char in token)
+            and not cls._is_specification(token)
         ]
+
+    @classmethod
+    def _distinctive_tokens(cls, value: str) -> List[str]:
+        model_tokens = cls._model_tokens(value)
         if model_tokens:
             return model_tokens
         return [
             token
-            for token in tokens
+            for token in cls._normalized_tokens(value)
             if len(token) >= 4 and token not in cls.GENERIC_TERMS
+            and not cls._is_specification(token)
         ][:4]
+
+    @classmethod
+    def _brands(cls, value: str) -> set[str]:
+        return {
+            "western" if token == "wd" else token
+            for token in cls._normalized_tokens(value)
+            if token in cls.BRAND_OFFICIAL_DOMAINS
+        }
+
+    @classmethod
+    def _variant_specs(cls, value: str) -> Dict[str, set]:
+        """Extract explicit variant claims; missing claims are not conflicts."""
+        normalized = " ".join(cls._normalized_tokens(value))
+        capacity_units = {"mb": 1, "gb": 1024, "tb": 1024 ** 2}
+        frequencies = {"hz": 1, "mhz": 10 ** 6, "ghz": 10 ** 9}
+        capacities = {
+            int(number) * capacity_units[unit]
+            for number, unit in re.findall(r"\b(\d+)(mb|gb|tb)\b", normalized)
+        }
+        # A 2x8GB kit is also a valid 16GB product, not an 8GB contradiction.
+        capacities.update(
+            int(count) * int(number) * capacity_units[unit]
+            for count, number, unit in re.findall(
+                r"\b(\d+)\s*x\s*(\d+)(mb|gb|tb)\b", normalized
+            )
+        )
+        return {
+            "capacity": capacities,
+            "frequency": {
+                int(number) * frequencies[unit]
+                for number, unit in re.findall(r"\b(\d+)(mhz|ghz|hz)\b", normalized)
+            },
+            "memory_generation": set(re.findall(r"\bg?ddr\d+\b", normalized)),
+        }
 
     @classmethod
     def _is_blocked(cls, candidate: Dict[str, str]) -> bool:
@@ -141,6 +194,27 @@ class DDGImageSearcher:
             str(candidate.get(key, "")).lower()
             for key in ("title", "page_url", "source", "image_url")
         )
+        query_brands = cls._brands(query)
+        title_brands = cls._brands(candidate.get("title", ""))
+        if query_brands and title_brands and query_brands.isdisjoint(title_brands):
+            return False
+        models = cls._model_tokens(query)
+        if (
+            query_brands
+            and query_brands.isdisjoint(cls._brands(haystack))
+            and not any(model in haystack for model in models)
+        ):
+            return False
+
+        requested_specs = cls._variant_specs(query)
+        title_specs = cls._variant_specs(candidate.get("title", ""))
+        metadata_specs = cls._variant_specs(haystack)
+        for kind, requested in requested_specs.items():
+            claimed = title_specs[kind] or metadata_specs[kind]
+            if requested and claimed and requested.isdisjoint(claimed):
+                return False
+
+        haystack = " ".join(cls._normalized_tokens(haystack))
         distinctive = cls._distinctive_tokens(query)
         if distinctive:
             return any(token in haystack for token in distinctive)
