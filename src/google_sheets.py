@@ -28,6 +28,9 @@ class CellChange:
     column: str
     old_value: str
     new_value: str
+    sku: str
+    sku_column: str
+    headers: tuple[str, ...]
 
 
 def normalize_header(value: object) -> str:
@@ -68,6 +71,9 @@ class GoogleSheetsGateway:
             raise SheetsConfigurationError(f"La hoja {worksheet_name!r} está vacía.")
 
         headers = values[0]
+        named_headers = [normalize_header(header) for header in headers if normalize_header(header)]
+        if len(named_headers) != len(set(named_headers)):
+            raise SheetsConfigurationError("La hoja contiene encabezados duplicados.")
         normalized = {normalize_header(h): h for h in headers}
 
         def resolve(logical: str) -> Optional[str]:
@@ -83,11 +89,14 @@ class GoogleSheetsGateway:
             )
 
         positions = {h: i for i, h in enumerate(headers)}
-        rows_by_sku = {
-            str(row[positions[sku_header]]).strip(): (index, row)
-            for index, row in enumerate(values[1:], start=2)
-            if len(row) > positions[sku_header] and str(row[positions[sku_header]]).strip()
-        }
+        rows_by_sku = {}
+        for index, row in enumerate(values[1:], start=2):
+            sku = str(row[positions[sku_header]]).strip() if len(row) > positions[sku_header] else ""
+            if not sku:
+                continue
+            if sku in rows_by_sku:
+                raise SheetsConfigurationError("La hoja contiene SKUs duplicados; revisá el catálogo.")
+            rows_by_sku[sku] = (index, row)
         changes: List[CellChange] = []
         for update in updates:
             sku = str(update.get("SKU", "")).strip()
@@ -106,7 +115,10 @@ class GoogleSheetsGateway:
                 old_value = row[idx] if idx < len(row) else ""
                 if old_value != str(new_value):
                     changes.append(
-                        CellChange(worksheet_name, row_number, header, old_value, str(new_value))
+                        CellChange(
+                            worksheet_name, row_number, header, old_value, str(new_value),
+                            sku, sku_header, tuple(headers),
+                        )
                     )
         return changes
 
@@ -114,17 +126,36 @@ class GoogleSheetsGateway:
         changes = list(changes)
         if not changes:
             return 0
+        first = changes[0]
+        if any(
+            change.sheet != first.sheet
+            or change.headers != first.headers
+            or change.sku_column != first.sku_column
+            for change in changes
+        ):
+            raise SheetsConflictError("La vista previa mezcla hojas o estructuras diferentes.")
         worksheet = self.book.worksheet(changes[0].sheet)
         current = worksheet.get_all_values()
+        if not current or tuple(current[0]) != first.headers:
+            raise SheetsConflictError("La estructura de la hoja cambió; generá otra vista previa.")
         headers = current[0]
         header_positions = {header: index + 1 for index, header in enumerate(headers)}
+        sku_position = header_positions.get(first.sku_column)
+        if not sku_position:
+            raise SheetsConflictError("La columna SKU ya no está disponible.")
+        current_skus = [str(row[sku_position - 1]).strip() for row in current[1:] if len(row) >= sku_position and str(row[sku_position - 1]).strip()]
+        if len(current_skus) != len(set(current_skus)):
+            raise SheetsConflictError("La hoja contiene SKUs duplicados; generá otra vista previa.")
         writes = []
         for change in changes:
-            actual = ""
-            if change.row <= len(current):
-                row = current[change.row - 1]
-                col = header_positions[change.column]
-                actual = row[col - 1] if col <= len(row) else ""
+            if change.row < 2 or change.row > len(current) or change.column not in header_positions:
+                raise SheetsConflictError("La fila o columna de la vista previa ya no existe.")
+            row = current[change.row - 1]
+            actual_sku = str(row[sku_position - 1]).strip() if len(row) >= sku_position else ""
+            if not change.sku or actual_sku != change.sku:
+                raise SheetsConflictError("El SKU de la fila cambió; generá otra vista previa.")
+            col = header_positions[change.column]
+            actual = row[col - 1] if col <= len(row) else ""
             if actual != change.old_value:
                 raise SheetsConflictError(
                     f"{change.sheet}!{change.column} fila {change.row} cambió desde la vista previa."
