@@ -101,3 +101,13 @@ def test_switch_product_discards_preview_and_confirmation(ui):
     assert app.session_state["current_preview"] is None
     assert path.read_bytes() == before
 
+
+def test_duplicate_catalog_shows_diagnostic_without_widget_crash(ui):
+    app, root = ui
+    (root / "products.csv").write_text(
+        "SKU,PRODUCTO,STOCK\nA,One,2\nA,Two,3\n", encoding="utf-8"
+    )
+    app.session_state["loader"].reload()
+    app.run()
+    assert not app.exception
+    assert any("duplicado" in item.value for item in app.warning)

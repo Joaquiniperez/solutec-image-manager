@@ -51,6 +51,7 @@ class ProductLoader:
         self.products = []
         self.column_map = {}
         self.raw_columns = []
+        self.last_error = ""
 
         if not self.csv_path.exists():
             self.last_error = f"No se encontró el CSV: {self.csv_path}"
@@ -77,9 +78,20 @@ class ProductLoader:
                 logger.error(self.last_error)
                 return []
 
+            seen_skus = set()
             for _, row in df.iterrows():
                 product = self._normalize_row(row)
                 if product[SKU_KEY]:
+                    identity = product[SKU_KEY].casefold()
+                    if identity in seen_skus:
+                        self.products = []
+                        self.last_error = (
+                            f"SKU duplicado: {product[SKU_KEY]}. "
+                            "Corregí las filas repetidas del catálogo y volvé a sincronizar."
+                        )
+                        logger.warning(self.last_error)
+                        return []
+                    seen_skus.add(identity)
                     self.products.append(product)
 
             logger.info("Loaded %s products from CSV", len(self.products))
