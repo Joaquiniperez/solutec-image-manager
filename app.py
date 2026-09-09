@@ -491,64 +491,56 @@ def render_preview_controls(context: str):
     if preview_bytes:
         st.image(preview_bytes, use_container_width=True)
 
-    # Save buttons
+    # Confirmation must survive the rerun triggered by its own button.
+    output_dir = get_images_dir()
+    output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
     col_a, col_b = st.columns(2)
     with col_a:
-        if st.button(f"Guardar como {variant[-1]}", key=f"{key_scope}_save"):
+        save_requested = st.button(f"Guardar como {variant[-1]}", key=f"{key_scope}_save")
+        if save_requested and output_path.exists():
+            preview["overwrite_requested"] = True
+        overwriting = bool(preview.get("overwrite_requested"))
+        if overwriting:
+            st.warning(f"El archivo {output_path.name} ya existe.")
+            c_yes, c_no = st.columns(2)
+            save_requested = c_yes.button("Sobrescribir", key=f"{key_scope}_overwrite")
+            if c_no.button("Cancelar", key=f"{key_scope}_cancel_overwrite"):
+                preview.pop("overwrite_requested", None)
+                st.rerun()
+
+        if save_requested:
             if st.session_state.get("selected_sku") != sku:
                 logger.warning(
                     "Rejected stale preview save. selected=%s preview_sku=%s variant=%s",
-                    st.session_state.get("selected_sku"),
-                    sku,
-                    variant,
+                    st.session_state.get("selected_sku"), sku, variant,
                 )
                 st.error("El producto activo cambió. No se guardó la imagen.")
                 st.session_state.current_preview = None
                 st.rerun()
                 return
-            output_dir = get_images_dir()
-            output_path = output_dir / f"{sku}_{variant[-1]}.jpg"
-            if output_path.exists():
-                st.warning(f"El archivo {output_path.name} ya existe.")
-                c_yes, c_no = st.columns(2)
-                if c_yes.button("Sobrescribir", key=f"{key_scope}_overwrite"):
-                    success = st.session_state.processor.process_and_save(
-                        pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
-                    )
-                    if success:
-                        if variant == 'sku_1':
-                            mini_path = output_dir / f"{sku}_mini.jpg"
-                            if not st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y):
-                                logger.error("Mini thumbnail creation failed. sku=%s file=%s", sku, mini_path.name)
-                                st.error("La imagen principal se guardó, pero no se pudo crear la miniatura.")
-                        st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
-                        st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": True})
-                        st.success(f"✅ Imagen guardada: {output_path.name}")
-                        st.session_state.current_preview = None
-                        st.rerun()
-                    else:
-                        logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
-                        st.error("No se pudo procesar o guardar la imagen.")
-                if c_no.button("Cancelar", key=f"{key_scope}_cancel_overwrite"):
-                    st.info("Operación cancelada.")
-            else:
-                success = st.session_state.processor.process_and_save(
-                    pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
-                )
-                if success:
-                    if variant == 'sku_1':
-                        mini_path = output_dir / f"{sku}_mini.jpg"
-                        if not st.session_state.processor.create_mini_from_main(output_path, mini_path, scale=scale, offset_x=offset_x, offset_y=offset_y):
-                            logger.error("Mini thumbnail creation failed. sku=%s file=%s", sku, mini_path.name)
-                            st.error("La imagen principal se guardó, pero no se pudo crear la miniatura.")
-                    st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
-                    st.session_state.audit.record("save_image", sku, {"variant": variant, "file": output_path.name, "overwrite": False})
-                    st.success(f"✅ Imagen guardada: {output_path.name}")
-                    st.session_state.current_preview = None
-                    st.rerun()
-                else:
-                    logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
-                    st.error("No se pudo procesar o guardar la imagen.")
+            success = st.session_state.processor.process_and_save(
+                pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
+            )
+            if not success:
+                logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
+                st.error("No se pudo procesar o guardar la imagen.")
+                return
+            mini_ok = True
+            if variant == "sku_1":
+                mini_path = output_dir / f"{sku}_mini.jpg"
+                mini_ok = st.session_state.processor.create_mini_from_main(output_path, mini_path)
+            st.session_state.storage.mark_image_approved(sku, variant, output_path.name)
+            st.session_state.audit.record(
+                "save_image", sku,
+                {"variant": variant, "file": output_path.name, "overwrite": overwriting},
+            )
+            if not mini_ok:
+                logger.error("Mini thumbnail creation failed. sku=%s", sku)
+                st.error("La imagen principal se guardó, pero no se pudo crear la miniatura.")
+                return
+            st.success(f"✅ Imagen guardada: {output_path.name}")
+            st.session_state.current_preview = None
+            st.rerun()
     with col_b:
         if st.button("Cancelar", key=f"{key_scope}_cancel"):
             st.session_state.current_preview = None

@@ -1,0 +1,103 @@
+"""Behavioral Streamlit regressions with an isolated catalog and no external I/O."""
+import importlib
+import io
+import logging
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def ui(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_SHEETS_SPREADSHEET_ID",
+                 "GOOGLE_DRIVE_FOLDER_ID", "OUTPUT_WORKSHEET_GID"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "output"))
+    monkeypatch.setenv("PRODUCTOS_FILE", str(tmp_path / "products.csv"))
+    monkeypatch.setenv("CANVAS_SIZE", "1000")
+    monkeypatch.setenv("MINI_SIZE", "300")
+    monkeypatch.setenv("MIN_IMAGE_SIZE", "300")
+    monkeypatch.setenv("JPEG_QUALITY", "92")
+    (tmp_path / "products.csv").write_text(
+        "SKU,PRODUCTO,STOCK\nA,Philips 221V8,2\nB,Raptor memoria,3\n",
+        encoding="utf-8",
+    )
+    import config
+    importlib.reload(config)
+    from src.image_processing import ImageProcessor
+    payload = io.BytesIO()
+    Image.new("RGB", (600, 400), "blue").save(payload, format="JPEG")
+    monkeypatch.setattr(ImageProcessor, "download_thumbnail_bytes", lambda *a, **k: payload.getvalue())
+    monkeypatch.setattr(ImageProcessor, "download_image", lambda *a, **k: Image.new("RGB", (600, 400), "blue"))
+    import streamlit as st
+    st.cache_data.clear()
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+    assert not app.exception
+    app.button(key="sid_A").click().run()
+    assert not app.exception
+    yield app, tmp_path
+    st.cache_data.clear()
+    logger = logging.getLogger("solutec")
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        logging.getLogger().removeHandler(handler)
+        handler.close()
+
+
+def prepare(app, variant="sku_1"):
+    app.session_state["current_preview"] = {
+        "pil": Image.new("RGB", (600, 400), "blue"),
+        "sku": "A", "variant": variant, "origin": "online",
+        "scale": .82, "offset_x": 0, "offset_y": 0,
+    }
+    app.run()
+    assert not app.exception
+
+
+def test_overwrite_confirmation_survives_rerun(ui):
+    app, root = ui
+    path = root / "output" / "imagenes_aprobadas" / "A_1.jpg"
+    Image.new("RGB", (1000, 1000), "red").save(path)
+    before = path.read_bytes()
+    prepare(app)
+    app.button(key="online_A_sku_1_save").click().run()
+    assert path.read_bytes() == before
+    app.button(key="online_A_sku_1_overwrite").click().run()
+    assert not app.exception
+    assert path.read_bytes() != before
+    assert app.session_state["current_preview"] is None
+    assert (path.parent / "A_mini.jpg").exists()
+    assert app.session_state["database"].tail(1)[0]["action"] == "save_image"
+
+
+def test_cancel_overwrite_preserves_original_and_editor(ui):
+    app, root = ui
+    path = root / "output" / "imagenes_aprobadas" / "A_1.jpg"
+    Image.new("RGB", (1000, 1000), "red").save(path)
+    before = path.read_bytes()
+    prepare(app)
+    app.button(key="online_A_sku_1_save").click().run()
+    app.button(key="online_A_sku_1_cancel_overwrite").click().run()
+    assert not app.exception
+    assert path.read_bytes() == before
+    assert app.session_state["current_preview"] is not None
+
+
+def test_switch_product_discards_preview_and_confirmation(ui):
+    app, root = ui
+    path = root / "output" / "imagenes_aprobadas" / "A_1.jpg"
+    Image.new("RGB", (1000, 1000), "red").save(path)
+    before = path.read_bytes()
+    prepare(app)
+    app.button(key="online_A_sku_1_save").click().run()
+    app.button(key="sid_B").click().run()
+    assert not app.exception
+    assert app.session_state["current_preview"] is None
+    assert path.read_bytes() == before
+
