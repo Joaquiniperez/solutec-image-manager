@@ -111,3 +111,38 @@ def test_duplicate_catalog_shows_diagnostic_without_widget_crash(ui):
     app.run()
     assert not app.exception
     assert any("duplicado" in item.value for item in app.warning)
+
+
+@pytest.mark.parametrize("outcome", ["empty", "error", "blank"])
+def test_new_unsuccessful_search_clears_old_candidates(ui, monkeypatch, outcome):
+    app, _ = ui
+    old = {"title": "Old result", "image_url": "https://example.test/old.jpg"}
+    app.session_state["search_results"] = [old]
+    app.session_state["search_results_sku"] = "A"
+    app.run()
+    calls = []
+    def search(*args, **kwargs):
+        calls.append(args)
+        if outcome == "error":
+            raise TimeoutError("fixture timeout")
+        return []
+    monkeypatch.setattr(app.session_state["searcher"], "search_product_images", search)
+    app.text_input(key="search_input_A").set_value("   " if outcome == "blank" else "no matches").run()
+    next(b for b in app.button if b.label == "🔍 Buscar imágenes").click().run()
+    assert not app.exception
+    assert app.session_state["search_results"] == []
+    if outcome == "blank":
+        assert not calls
+
+
+def test_replacing_candidate_refreshes_its_url_widget(ui, monkeypatch):
+    app, _ = ui
+    app.session_state["search_results"] = [{"title": "Old", "image_url": "https://example.test/old.jpg"}]
+    app.session_state["search_results_sku"] = "A"
+    app.run()
+    monkeypatch.setattr(app.session_state["searcher"], "search_product_images", lambda *a, **k: [
+        {"title": "New", "image_url": "https://example.test/new.jpg"}
+    ])
+    next(b for b in app.button if b.label == "🔍 Buscar imágenes").click().run()
+    assert not app.exception
+    assert [field.value for field in app.text_input if field.label == "URL"] == ["https://example.test/new.jpg"]

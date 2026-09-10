@@ -13,8 +13,8 @@ def test_repeated_image_widgets_are_scoped_by_context_and_sku():
 
 def test_product_widgets_include_sku_in_dynamic_keys():
     required = [
-        'key=f"online_{sku}_url_input_{result_idx}"',
-        'key=f"online_{sku}_img_{result_idx}_{variant}"',
+        'key=f"online_{sku}_url_input_{result_idx}_{candidate_id}"',
+        'key=f"online_{sku}_img_{result_idx}_{candidate_id}_{variant}"',
         'key=f"upload_{sku}_file_uploader"',
         'key=f"upload_{sku}_variant"',
         'key=f"upload_{sku}_prepare"',

@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 import pandas as pd
 import json
+import hashlib
 import logging
 from logging.handlers import RotatingFileHandler
 import platform
@@ -858,35 +859,38 @@ def render_main_content():
         
         with col1:
             if st.button("🔍 Buscar imágenes", use_container_width=True):
-                with st.spinner("Buscando imágenes..."):
-                    # Verificar cachÃ© solo para exact term + depth
-                    clean_query = st.session_state.searcher.sanitize_query(search_term)
-                    cache_key = (
-                        f"{SEARCH_CACHE_VERSION}|{sku}|"
-                        f"{clean_query.lower()}|depth={depth}"
-                    )
-                    cached = st.session_state.storage.get_cached_images(cache_key)
-
-                    if cached:
-                        st.session_state.search_results = cached
-                        st.session_state.search_results_sku = sku
-                        st.info(f"📦 Resultados del caché ({len(cached)} imágenes)")
-                    else:
-                        # Buscar en DDG con la profundidad elegida
-                        results = st.session_state.searcher.search_product_images(
-                            product['PRODUCTO'],
-                            search_term,
-                            depth=depth
-                        )
-
-                        if results:
-                            st.session_state.storage.cache_search_results(cache_key, results)
-                            st.session_state.storage.save_candidatos_for_sku(sku, results)
-                            st.session_state.search_results = results
+                st.session_state.search_results = []
+                st.session_state.search_results_sku = None
+                if (st.session_state.current_preview or {}).get("origin") == "online":
+                    st.session_state.current_preview = None
+                clean_query = st.session_state.searcher.sanitize_query(search_term)
+                if not clean_query:
+                    st.warning("Ingresá un término de búsqueda.")
+                else:
+                    with st.spinner("Buscando imágenes..."):
+                        try:
+                            cache_key = (
+                                f"{SEARCH_CACHE_VERSION}|{sku}|"
+                                f"{clean_query.lower()}|depth={depth}"
+                            )
+                            cached = st.session_state.storage.get_cached_images(cache_key)
+                            results = cached or st.session_state.searcher.search_product_images(
+                                product["PRODUCTO"], search_term, depth=depth
+                            )
+                            st.session_state.search_results = results or []
                             st.session_state.search_results_sku = sku
-                            st.success(f"✅ Encontradas {len(results)} imágenes")
-                        else:
-                            st.warning("No se encontraron imágenes")
+                            if results:
+                                if cached:
+                                    st.info(f"Resultados del caché ({len(results)} imágenes)")
+                                else:
+                                    st.session_state.storage.cache_search_results(cache_key, results)
+                                    st.session_state.storage.save_candidatos_for_sku(sku, results)
+                                    st.success(f"Encontradas {len(results)} imágenes")
+                            else:
+                                st.warning("No se encontraron imágenes")
+                        except Exception as exc:
+                            logger.warning("Image search failed. sku=%s error=%s", sku, exc)
+                            st.error("No se pudo completar la búsqueda. Volvé a intentar.")
         
         with col2:
             if st.button("🔄 Limpiar", use_container_width=True):
@@ -927,6 +931,7 @@ def render_main_content():
                     with col:
                         try:
                             url = result.get('image_url') or result.get('url') or ''
+                            candidate_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
                             preview_payload = preview_images.get(url)
                             if preview_payload:
                                 st.image(preview_payload, use_container_width=True)
@@ -952,7 +957,7 @@ def render_main_content():
                                 st.text_input(
                                     "URL",
                                     value=url,
-                                    key=f"online_{sku}_url_input_{result_idx}",
+                                    key=f"online_{sku}_url_input_{result_idx}_{candidate_id}",
                                 )
                             
                             # Botones de acciÃ³n
@@ -962,7 +967,7 @@ def render_main_content():
                                 with btn_col:
                                     if st.button(
                                         f"Usar como {variant[-1]}",
-                                        key=f"online_{sku}_img_{result_idx}_{variant}",
+                                        key=f"online_{sku}_img_{result_idx}_{candidate_id}_{variant}",
                                         use_container_width=True,
                                         disabled=not bool(preview_payload),
                                     ):
