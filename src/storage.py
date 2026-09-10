@@ -1,4 +1,4 @@
-"""Storage module for managing persistent data (JSON files)."""
+"""SQLite workflow persistence with separate JSON caches and candidates."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from src.database import Database
 
 
 class StorageManager:
-    """Manages JSON file storage for application state."""
+    """Keep workflow in SQLite; JSON stores only caches, candidates and legacy input."""
     
     def __init__(self, data_dir: str = "data", approved_images_dir: str = "output/imagenes_aprobadas", database: Database | None = None):
         """
@@ -36,9 +36,7 @@ class StorageManager:
         self.database.migrate_legacy_json(self.estado_file)
     
     def _ensure_files_exist(self):
-        """Create JSON files if they don't exist."""
-        if not self.estado_file.exists():
-            self._write_json(self.estado_file, {})
+        """Create auxiliary stores; the legacy workflow file is read-only input."""
         if not self.cache_file.exists():
             self._write_json(self.cache_file, {})
         if not self.candidatos_file.exists():
@@ -99,10 +97,10 @@ class StorageManager:
 
     def sync_estado_with_files(self, skus: List[str]) -> Dict[str, Any]:
         """
-        Synchronize estado_imagenes.json with approved image files.
+        Reconcile SQLite's image inventory with approved files on disk.
 
-        Files in output/imagenes_aprobadas are the source of truth. Existing
-        non-image metadata in JSON is preserved.
+        Workflow flags and non-image metadata stay in SQLite. Unchanged
+        inventories do not trigger writes or update timestamps.
         """
         estado = self.load_estado()
         changed_skus: List[str] = []
@@ -112,11 +110,15 @@ class StorageManager:
             physical = self._physical_estado_for_sku(sku)
             merged = {**self._default_product_estado(), **current}
 
-            for key in ["sku_1", "sku_2", "sku_3", "sku_4", "mini", "status"]:
+            image_keys = ["sku_1", "sku_2", "sku_3", "sku_4", "mini"]
+            for key in image_keys:
                 merged[key] = physical[key]
-            merged["updated_at"] = now_iso()
+            merged["status"] = current.get("workflow_status") or physical["status"]
 
-            if estado.get(sku) != merged:
+            if sku not in estado or any(
+                current.get(key) != merged[key] for key in [*image_keys, "status"]
+            ):
+                merged["updated_at"] = now_iso()
                 estado[sku] = merged
                 changed_skus.append(sku)
 
