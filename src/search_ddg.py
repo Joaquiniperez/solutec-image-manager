@@ -11,7 +11,7 @@ from src.official_sources import RaptorOfficialSource
 
 logger = logging.getLogger(__name__)
 
-SEARCH_CACHE_VERSION = "safe-v6-product-identity"
+SEARCH_CACHE_VERSION = "safe-v7-official-gallery-host"
 
 
 class DDGImageSearcher:
@@ -268,11 +268,14 @@ class DDGImageSearcher:
         # Domain signals
         domain = ''
         try:
-            domain = urlparse(page).netloc.lower()
+            domain = (urlparse(page).hostname or "").lower().rstrip(".")
         except Exception:
             domain = ''
 
-        if any(official in domain or official in page for official in self.OFFICIAL_DOMAINS):
+        if any(
+            domain == official or domain.endswith("." + official)
+            for official in self.OFFICIAL_DOMAINS
+        ):
             score += 35
             reasons.append("official_domain")
 
