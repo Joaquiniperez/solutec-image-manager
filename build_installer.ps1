@@ -28,9 +28,10 @@ try {
     }
 
     Invoke-Checked $Python @("-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 'Python 3.11+ requerido')")
+    Invoke-Checked $Python @("-m", "pip", "install", "-r", "requirements-build.txt")
+    Invoke-Checked $Python @("-m", "pip", "check")
     Invoke-Checked $Python @("-m", "pytest", "-q")
     Invoke-Checked $Python @("scripts\smoke_pipeline.py")
-    Invoke-Checked $Python @("-m", "pip", "install", "pyinstaller==6.21.0")
     $BundleStarted = [DateTime]::UtcNow
     Invoke-Checked $Python @("-m", "PyInstaller", "--noconfirm", "--clean", "solutec_image_manager.spec")
     $Bundle = Get-Item "dist\SolutecImageManager\SolutecImageManager.exe" -ErrorAction Stop

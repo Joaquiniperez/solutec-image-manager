@@ -87,7 +87,7 @@ def run_build(root, **settings):
     return result, calls
 
 
-@pytest.mark.parametrize("failure", ["python", "tests", "smoke", "bundle", "installer"])
+@pytest.mark.parametrize("failure", ["python", "dependencies", "tests", "smoke", "bundle", "installer"])
 def test_build_stops_at_first_native_failure(build_fixture, failure):
     result, calls = run_build(build_fixture, SOLUTEC_STUB_FAIL=failure)
     assert result.returncode != 0, result.stdout + result.stderr

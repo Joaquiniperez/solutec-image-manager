@@ -21,7 +21,7 @@ source venv/bin/activate
 # Instalar dependencias
 echo "[3/3] Instalando dependencias..."
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
 if [ $? -ne 0 ]; then
     echo "Error: No se pudieron instalar las dependencias"
     exit 1
