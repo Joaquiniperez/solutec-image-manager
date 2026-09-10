@@ -10,8 +10,9 @@ import html
 import logging
 import re
 from difflib import SequenceMatcher
+from html.parser import HTMLParser
 from typing import Dict, List
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -41,24 +42,73 @@ def extract_html_links(page_html: str) -> List[Dict[str, str]]:
     return links
 
 
-def extract_html_images(page_html: str, base_url: str) -> List[Dict[str, str]]:
-    images: List[Dict[str, str]] = []
-    for match in re.finditer(r"<img[^>]+>", page_html, flags=re.IGNORECASE):
-        tag = match.group(0)
-        src_match = re.search(r"(?:src|data-src)=[\"']([^\"']+)", tag, re.IGNORECASE)
-        if not src_match:
-            continue
-        src = html.unescape(src_match.group(1))
-        if not src or any(skip in src.lower() for skip in ("logo", "loading", "afip", "isologo")):
-            continue
-        alt_match = re.search(r"alt=[\"']([^\"']*)", tag, re.IGNORECASE)
-        title_match = re.search(r"title=[\"']([^\"']*)", tag, re.IGNORECASE)
-        label = html.unescape(
-            (alt_match.group(1) if alt_match else "")
-            or (title_match.group(1) if title_match else "")
-        ).strip()
-        images.append({"image_url": urljoin(base_url, src), "title": label})
-    return images
+class _ImageParser(HTMLParser):
+    """Track actual gallery ancestors instead of matching every image on a page."""
+
+    VOID_TAGS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr",
+    }
+
+    def __init__(self, base_url: str, gallery_only: bool):
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.gallery_only = gallery_only
+        self.stack = []
+        self.images: List[Dict[str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag not in self.VOID_TAGS:
+            self.stack.append((tag, attributes))
+        if tag != "img":
+            return
+        if self.gallery_only and not (
+            any(item.get("id") == "img_prod" for _, item in self.stack)
+            and any("sp-wrap" in (item.get("class") or "").split() for _, item in self.stack)
+        ):
+            return
+
+        sources = []
+        if self.gallery_only:
+            # Smoothproducts links to the original; the img itself is only 800px.
+            href = next((item.get("href") for name, item in reversed(self.stack) if name == "a"), None)
+            if href and re.search(r"\.(?:png|jpe?g|webp|gif)$", urlparse(href).path, re.IGNORECASE):
+                sources.append(href)
+        sources.extend([attributes.get("data-src"), attributes.get("src")])
+        for src in sources:
+            if not src:
+                continue
+            url = urljoin(self.base_url, src.strip())
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                continue
+            filename = parsed.path.rsplit("/", 1)[-1].lower()
+            if any(skip in filename for skip in ("logo", "loading", "afip", "isologo")):
+                continue
+            label = (attributes.get("alt") or attributes.get("title") or "").strip()
+            self.images.append({"image_url": url, "title": label})
+            break
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID_TAGS:
+            self.handle_endtag(tag)
+
+
+def extract_html_images(
+    page_html: str, base_url: str, *, gallery_only: bool = False
+) -> List[Dict[str, str]]:
+    parser = _ImageParser(base_url, gallery_only)
+    parser.feed(page_html)
+    parser.close()
+    return parser.images
 
 
 def distinctive_numeric_tokens(value: str) -> set[str]:
@@ -141,10 +191,14 @@ class RaptorOfficialSource:
             seen = set()
             for _, link in candidate_links[:4]:
                 page_url = urljoin(RAPTOR_BASE_URL, link["href"])
-                detail_html = self._get(page_url)
+                try:
+                    detail_html = self._get(page_url)
+                except requests.RequestException as exc:
+                    logger.warning("Raptor detail page failed for %s: %s", page_url, exc)
+                    continue
                 required_tokens = distinctive_numeric_tokens(link["title"])
                 for image_index, image in enumerate(
-                    extract_html_images(detail_html, page_url), start=1
+                    extract_html_images(detail_html, page_url, gallery_only=True), start=1
                 ):
                     image_url = image["image_url"]
                     if image_url in seen:

@@ -29,10 +29,12 @@ def test_raptor_official_source_scrapes_matching_detail_page(monkeypatch):
     </a>
     """
     detail_html = """
+    <div id="img_prod"><div class="sp-wrap">
     <img src="thumb/ram_800x800.png" alt="Memoria Ddr4 Raptor 16Gb 3200 Mhz Legacy">
     <img src="thumb/ram_8gb_400x400.png" alt="Memoria Ddr4 Raptor 8Gb 3200 Mhz Legacy">
     <img src="thumb/ram_alt_800x800.png" alt="">
     <img src="b/logo.png">
+    </div></div>
     """
     source = RaptorOfficialSource()
 
@@ -70,9 +72,11 @@ def test_raptor_official_source_keeps_all_detail_images(monkeypatch):
     </a>
     """
     detail_html = """
+    <div id="img_prod"><div class="sp-wrap">
     <img src="/thumb/ram-front_800x800.png" alt="Memoria Ddr4 Raptor 8Gb 3200 Mhz Legacy">
     <img src="/thumb/ram-side_800x800.jpg">
     <img src="/thumb/ram-back_800x800.png">
+    </div></div>
     """
     source = RaptorOfficialSource()
 
