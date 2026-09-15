@@ -1,26 +1,18 @@
 @echo off
-REM Script para iniciar la aplicación
+setlocal
+pushd "%~dp0" || exit /b 1
 
-echo =========================================
-echo   Solutec Image Manager
-echo =========================================
-echo.
-
-REM Verificar si venv existe
-if not exist "venv\" (
-    echo Error: Entorno virtual no encontrado
-    echo Ejecuta primero: install.bat
-    pause
-    exit /b 1
+if not exist "venv\Scripts\python.exe" (
+    echo Error: Entorno virtual no encontrado. Ejecuta primero install.bat.
+    set "ExitCode=1"
+    goto :finish
 )
 
-REM Activar entorno
-call venv\Scripts\activate.bat
+echo Solutec Image Manager - http://localhost:8501
+"venv\Scripts\python.exe" -m streamlit run app.py
+set "ExitCode=%errorlevel%"
 
-REM Iniciar Streamlit
-echo Iniciando aplicación...
-echo Abre http://localhost:8501 en tu navegador
-echo.
-streamlit run app.py
-
+:finish
+popd
 pause
+endlocal & exit /b %ExitCode%

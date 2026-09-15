@@ -1,40 +1,29 @@
 @echo off
-REM Script de instalación rápida para Windows
+setlocal
+pushd "%~dp0" || exit /b 1
 
-echo =========================================
-echo   Solutec Image Manager - Setup
-echo =========================================
-echo.
+echo Solutec Image Manager - Setup
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 'Python 3.11+ requerido')"
+set "ExitCode=%errorlevel%"
+if not "%ExitCode%"=="0" goto :finish
 
-REM Crear entorno virtual
-echo [1/3] Creando entorno virtual...
+echo Creando entorno virtual...
 python -m venv venv
-if errorlevel 1 (
-    echo Error: No se pudo crear el entorno virtual
-    pause
-    exit /b 1
-)
+set "ExitCode=%errorlevel%"
+if not "%ExitCode%"=="0" goto :finish
 
-REM Activar entorno
-echo [2/3] Activando entorno virtual...
-call venv\Scripts\activate.bat
+echo Instalando dependencias...
+"venv\Scripts\python.exe" -m pip install -r requirements-lock.txt
+set "ExitCode=%errorlevel%"
+if not "%ExitCode%"=="0" goto :finish
+"venv\Scripts\python.exe" -m pip check
+set "ExitCode=%errorlevel%"
+if not "%ExitCode%"=="0" goto :finish
 
-REM Instalar dependencias
-echo [3/3] Instalando dependencias...
-pip install --upgrade pip
-pip install -r requirements-lock.txt
-if errorlevel 1 (
-    echo Error: No se pudieron instalar las dependencias
-    pause
-    exit /b 1
-)
+echo Instalacion completada. Para iniciar ejecuta run.bat.
 
-echo.
-echo =========================================
-echo   ✅ Instalación completada
-echo =========================================
-echo.
-echo Para iniciar la aplicación, ejecuta:
-echo   streamlit run app.py
-echo.
+:finish
+if not "%ExitCode%"=="0" echo Error: La instalacion fallo con codigo %ExitCode%.
+popd
 pause
+endlocal & exit /b %ExitCode%

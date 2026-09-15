@@ -1,23 +1,11 @@
-#!/bin/bash
-# Script para iniciar la aplicación
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-echo "========================================="
-echo "   Solutec Image Manager"
-echo "========================================="
-echo ""
-
-# Verificar si venv existe
-if [ ! -d "venv" ]; then
-    echo "Error: Entorno virtual no encontrado"
-    echo "Ejecuta primero: bash install.sh"
+if [[ ! -x venv/bin/python ]]; then
+    echo "Error: Entorno virtual no encontrado. Ejecuta primero bash install.sh." >&2
     exit 1
 fi
 
-# Activar entorno
-source venv/bin/activate
-
-# Iniciar Streamlit
-echo "Iniciando aplicación..."
-echo "Abre http://localhost:8501 en tu navegador"
-echo ""
-streamlit run app.py
+echo "Solutec Image Manager - http://localhost:8501"
+exec venv/bin/python -m streamlit run app.py

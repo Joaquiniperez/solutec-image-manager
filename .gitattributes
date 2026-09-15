@@ -1,0 +1,3 @@
+# Keep shell entry points runnable after checkout on either platform.
+*.sh text eol=lf
+*.bat text eol=crlf
