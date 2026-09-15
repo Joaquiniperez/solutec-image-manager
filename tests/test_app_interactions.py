@@ -146,3 +146,21 @@ def test_replacing_candidate_refreshes_its_url_widget(ui, monkeypatch):
     next(b for b in app.button if b.label == "🔍 Buscar imágenes").click().run()
     assert not app.exception
     assert [field.value for field in app.text_input if field.label == "URL"] == ["https://example.test/new.jpg"]
+
+
+@pytest.mark.parametrize("query", ["Philips 221V8 oficial", ""])
+def test_saved_search_is_restored_in_new_session(ui, query):
+    app, _ = ui
+    app.text_input(key="busqueda_edit_A").set_value(query).run()
+    next(b for b in app.button if b.label == "💾 Guardar producto").click().run()
+    restarted = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+    restarted.button(key="sid_A").click().run()
+    assert not restarted.exception
+    assert restarted.text_input(key="busqueda_edit_A").value == query
+    assert restarted.text_input(key="search_input_A").value == query
+
+
+def test_edit_product_search_updates_search_box(ui):
+    app, _ = ui
+    app.text_input(key="busqueda_edit_A").set_value("new query").run()
+    assert app.text_input(key="search_input_A").value == "new query"

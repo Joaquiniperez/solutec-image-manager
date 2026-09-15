@@ -66,6 +66,9 @@ class Database:
                 );
                 """
             )
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow)")}
+            if "search_term" not in columns:
+                db.execute("ALTER TABLE workflow ADD COLUMN search_term TEXT")
 
     def sync_products(self, products: Iterable[Dict[str, str]]) -> int:
         count = 0
@@ -127,6 +130,7 @@ class Database:
     def _workflow_row_to_state(row: sqlite3.Row) -> Dict:
         values = dict(row)
         return {
+                **({"BUSQUEDA": values["search_term"]} if values.get("search_term") is not None else {}),
                 "status": values["status"],
                 "mini": values["mini"],
                 "sku_1": values["image_1"],
@@ -174,43 +178,45 @@ class Database:
         now = utc_now()
         workflow_status = state.get("workflow_status") or state.get("status") or "pendiente"
         db.execute(
-                """INSERT OR IGNORE INTO products(sku,name,updated_at)
-                   VALUES(?,?,?)""",
-                (sku, sku, now),
-            )
+            """INSERT OR IGNORE INTO products(sku,name,updated_at)
+               VALUES(?,?,?)""",
+            (sku, sku, now),
+        )
         db.execute(
-                """INSERT INTO workflow(
-                    sku,status,mini,image_1,image_2,image_3,image_4,
-                    filezilla_uploaded,output_csv_updated,data_map_mapped,
-                    sources_json,notes,error,created_at,updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(sku) DO UPDATE SET
-                    status=excluded.status, mini=excluded.mini,
-                    image_1=excluded.image_1, image_2=excluded.image_2,
-                    image_3=excluded.image_3, image_4=excluded.image_4,
-                    filezilla_uploaded=excluded.filezilla_uploaded,
-                    output_csv_updated=excluded.output_csv_updated,
-                    data_map_mapped=excluded.data_map_mapped,
-                    sources_json=excluded.sources_json, notes=excluded.notes,
-                    error=excluded.error, updated_at=excluded.updated_at""",
-                (
-                    sku,
-                    workflow_status,
-                    state.get("mini"),
-                    state.get("sku_1"),
-                    state.get("sku_2"),
-                    state.get("sku_3"),
-                    state.get("sku_4"),
-                    int(bool(state.get("filezilla_uploaded"))),
-                    int(bool(state.get("output_csv_updated"))),
-                    int(bool(state.get("data_map_1_mapped"))),
-                    json.dumps(state.get("source_images", []), ensure_ascii=False),
-                    state.get("notas", ""),
-                    state.get("error", ""),
-                    state.get("created_at") or now,
-                    now,
-                ),
-            )
+            """INSERT INTO workflow(
+                sku,status,mini,image_1,image_2,image_3,image_4,
+                filezilla_uploaded,output_csv_updated,data_map_mapped,
+                sources_json,notes,error,created_at,updated_at,search_term
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(sku) DO UPDATE SET
+                status=excluded.status, mini=excluded.mini,
+                image_1=excluded.image_1, image_2=excluded.image_2,
+                image_3=excluded.image_3, image_4=excluded.image_4,
+                filezilla_uploaded=excluded.filezilla_uploaded,
+                output_csv_updated=excluded.output_csv_updated,
+                data_map_mapped=excluded.data_map_mapped,
+                sources_json=excluded.sources_json, notes=excluded.notes,
+                error=excluded.error, updated_at=excluded.updated_at,
+                search_term=COALESCE(excluded.search_term, workflow.search_term)""",
+            (
+                sku,
+                workflow_status,
+                state.get("mini"),
+                state.get("sku_1"),
+                state.get("sku_2"),
+                state.get("sku_3"),
+                state.get("sku_4"),
+                int(bool(state.get("filezilla_uploaded"))),
+                int(bool(state.get("output_csv_updated"))),
+                int(bool(state.get("data_map_1_mapped"))),
+                json.dumps(state.get("source_images", []), ensure_ascii=False),
+                state.get("notas", ""),
+                state.get("error", ""),
+                state.get("created_at") or now,
+                now,
+                state.get("BUSQUEDA"),
+            ),
+        )
 
     def migrate_legacy_json(self, json_path: Path) -> int:
         """Import absent workflow rows once, without modifying the legacy source.

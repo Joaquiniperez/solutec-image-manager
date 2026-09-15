@@ -211,6 +211,11 @@ def clear_product_transient_state() -> None:
     st.session_state.current_preview = None
 
 
+def sync_search_input(sku: str) -> None:
+    """Keep the search box aligned with the product's editable search."""
+    st.session_state[f"search_input_{sku}"] = st.session_state[f"busqueda_edit_{sku}"]
+
+
 def refresh_status_index() -> dict:
     """Compute each SKU inventory once per Streamlit rerun."""
     states = st.session_state.storage.load_estado()
@@ -761,9 +766,14 @@ def render_main_content():
         # Editable temporary BUSQUEDA (not changing CSV unless saved)
         temp_busqueda_key = f"busqueda_edit_{sku}"
         if temp_busqueda_key not in st.session_state:
-            st.session_state[temp_busqueda_key] = product.get('BUSQUEDA', '')
+            st.session_state[temp_busqueda_key] = prod_status["estado"].get(
+                "BUSQUEDA", product.get("BUSQUEDA", "")
+            )
 
-        st.text_input("Búsqueda (editable)", key=temp_busqueda_key)
+        st.text_input(
+            "Búsqueda (editable)", key=temp_busqueda_key,
+            on_change=sync_search_input, args=(sku,),
+        )
     
     with col2:
         status_labels = {
