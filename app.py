@@ -1,13 +1,11 @@
 ﻿"""Solutec Image Manager - Streamlit Application"""
 
 import streamlit as st
-import streamlit.components.v1 as components
 import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv
 import pandas as pd
-import json
 import hashlib
 import logging
 from logging.handlers import RotatingFileHandler
@@ -445,7 +443,7 @@ def display_image_preview(sku: str, context: str):
                 label = variant[-1]
 
             if image_path.exists():
-                st.image(str(image_path), use_container_width=True, caption=f"Imagen: {label}")
+                st.image(str(image_path), width="stretch", caption=f"Imagen: {label}")
                 if st.button(
                     f"🗑️ Eliminar {label}",
                     key=f"{context}_{sku}_delete_{variant}",
@@ -496,7 +494,7 @@ def render_preview_controls(context: str):
     # Render preview image bytes
     preview_bytes = st.session_state.processor.render_preview_bytes(pil, CANVAS_SIZE, scale=scale, offset_x=offset_x, offset_y=offset_y)
     if preview_bytes:
-        st.image(preview_bytes, use_container_width=True)
+        st.image(preview_bytes, width="stretch")
 
     # Confirmation must survive the rerun triggered by its own button.
     output_dir = get_images_dir()
@@ -646,7 +644,7 @@ def render_sidebar():
                 st.error(str(exc))
         report = st.session_state.get("drive_pending_report")
         if report:
-            st.dataframe(pd.DataFrame(report), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(report), width="stretch", hide_index=True)
 
     st.sidebar.markdown("**Filtrar por estado**")
     filter_opt = st.sidebar.radio(
@@ -731,7 +729,7 @@ def render_sidebar():
             "error": "[ERROR] ",
         }.get(visible_status, "")
         label = f"{badge}{sku} - {name[:42]}"
-        if st.sidebar.button(label, key=f"sid_{sku}", use_container_width=True):
+        if st.sidebar.button(label, key=f"sid_{sku}", width="stretch"):
             if st.session_state.selected_sku != sku:
                 clear_product_transient_state()
             st.session_state.selected_sku = sku
@@ -797,7 +795,7 @@ def render_main_content():
     # Action buttons for product-level operations
     action_col1, action_col2, action_col3, action_col4 = st.columns([1,1,1,1])
     with action_col1:
-        if st.button("💾 Guardar producto", use_container_width=True):
+        if st.button("💾 Guardar producto", width="stretch"):
             estado = st.session_state.storage.get_product_estado(sku)
             estado['BUSQUEDA'] = st.session_state.get(temp_busqueda_key, product.get('BUSQUEDA', ''))
             st.session_state.storage.update_product_estado(sku, estado)
@@ -811,7 +809,7 @@ def render_main_content():
             st.success("✅ Producto guardado")
 
     with action_col2:
-        if st.button("Listo FileZilla", use_container_width=True, disabled=prod_status["local_image_status"] != "imagenes_generadas"):
+        if st.button("Listo FileZilla", width="stretch", disabled=prod_status["local_image_status"] != "imagenes_generadas"):
             estado = st.session_state.storage.get_product_estado(sku)
             estado['workflow_status'] = 'listo_filezilla'
             st.session_state.storage.update_product_estado(sku, estado)
@@ -819,7 +817,7 @@ def render_main_content():
             st.success("Producto listo para subir por FileZilla")
 
     with action_col3:
-        if st.button("Confirmar subido", use_container_width=True, disabled=prod_status["status"] not in {"listo_filezilla", "subido_filezilla"}):
+        if st.button("Confirmar subido", width="stretch", disabled=prod_status["status"] not in {"listo_filezilla", "subido_filezilla"}):
             estado = st.session_state.storage.get_product_estado(sku)
             estado['workflow_status'] = 'subido_filezilla'
             estado['filezilla_uploaded'] = True
@@ -828,7 +826,7 @@ def render_main_content():
             st.success("Subida manual confirmada")
 
     with action_col4:
-        if st.button("Marcar error", use_container_width=True):
+        if st.button("Marcar error", width="stretch"):
             estado = st.session_state.storage.get_product_estado(sku)
             estado['workflow_status'] = 'error'
             st.session_state.storage.update_product_estado(sku, estado)
@@ -869,7 +867,7 @@ def render_main_content():
         col1, col2 = st.columns([3, 1])
         
         with col1:
-            if st.button("🔍 Buscar imágenes", use_container_width=True):
+            if st.button("🔍 Buscar imágenes", width="stretch"):
                 st.session_state.search_results = []
                 st.session_state.search_results_sku = None
                 if (st.session_state.current_preview or {}).get("origin") == "online":
@@ -904,7 +902,7 @@ def render_main_content():
                             st.error("No se pudo completar la búsqueda. Volvé a intentar.")
         
         with col2:
-            if st.button("🔄 Limpiar", use_container_width=True):
+            if st.button("🔄 Limpiar", width="stretch"):
                 st.session_state.search_results = []
                 st.session_state.search_results_sku = None
                 st.rerun()
@@ -945,7 +943,7 @@ def render_main_content():
                             candidate_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
                             preview_payload = preview_images.get(url)
                             if preview_payload:
-                                st.image(preview_payload, use_container_width=True)
+                                st.image(preview_payload, width="stretch")
                             else:
                                 st.warning(
                                     "El sitio bloqueó la descarga automática o la imagen "
@@ -961,10 +959,8 @@ def render_main_content():
                             if url:
                                 source_page = result.get('page_url') or url
                                 st.markdown(f"[Abrir fuente]({source_page})")
-                                # Copy URL button via components
-                                safe_url = json.dumps(url)
-                                copy_html = f'''<button onclick="navigator.clipboard.writeText({safe_url});">Copiar URL</button>'''
-                                components.html(copy_html, height=40)
+                                with st.expander("Copiar URL"):
+                                    st.code(url, language=None, wrap_lines=True)
                                 st.text_input(
                                     "URL",
                                     value=url,
@@ -979,7 +975,7 @@ def render_main_content():
                                     if st.button(
                                         f"Usar como {variant[-1]}",
                                         key=f"online_{sku}_img_{result_idx}_{candidate_id}_{variant}",
-                                        use_container_width=True,
+                                        width="stretch",
                                         disabled=not bool(preview_payload),
                                     ):
                                         ok = download_and_process_image(url, sku, variant)
@@ -1026,7 +1022,7 @@ def render_main_content():
                 logger.warning("Uploaded image could not be opened. sku=%s error=%s", sku, exc)
                 st.error(f"No se pudo abrir la imagen subida: {exc}")
                 return
-            st.image(image, caption="Imagen seleccionada", use_container_width=True)
+            st.image(image, caption="Imagen seleccionada", width="stretch")
 
             # Prepare preview state for uploaded image
             upload_variant = st.radio(
@@ -1076,7 +1072,7 @@ def render_main_content():
                     if st.button(
                         f"Descargar como {variant[-1]}",
                         key=f"url_{sku}_{variant}",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         download_and_process_image(
                             url_input, sku, variant, origin="url"
@@ -1114,7 +1110,7 @@ def render_main_content():
                                     credentials, folder_id, item["id"]
                                 )
                                 if preview_payload:
-                                    st.image(preview_payload, use_container_width=True)
+                                    st.image(preview_payload, width="stretch")
                                 else:
                                     st.warning("No se pudo cargar la previsualización desde Drive.")
                                 st.write(item.get("name", "Sin nombre"))
@@ -1128,7 +1124,7 @@ def render_main_content():
                                 if st.button(
                                     f"Preparar {variant[-1]}",
                                     key=f"drive_{sku}_use_{item['id']}",
-                                    use_container_width=True,
+                                    width="stretch",
                                     disabled=not bool(preview_payload),
                                 ):
                                     prepare_drive_image(item["id"], sku, variant)
@@ -1157,7 +1153,7 @@ def render_main_content():
         if st.button(
             "Abrir carpeta de imagenes",
             key=f"approved_{sku}_open_folder",
-            use_container_width=True,
+            width="stretch",
         ):
             images_path = get_images_dir().resolve()
             try:
@@ -1291,7 +1287,7 @@ def render_sheets_write_panel():
         if changes:
             st.dataframe(
                 pd.DataFrame([change.__dict__ for change in changes]),
-                use_container_width=True,
+                width="stretch",
             )
             overwrite = st.checkbox(
                 "Confirmo que deseo sobrescribir celdas que ya tengan contenido"
@@ -1396,7 +1392,7 @@ def main():
         if not events:
             st.caption("Todavia no hay acciones registradas.")
         else:
-            st.dataframe(pd.DataFrame(events), use_container_width=True)
+            st.dataframe(pd.DataFrame(events), width="stretch")
 
     render_sheets_write_panel()
 
