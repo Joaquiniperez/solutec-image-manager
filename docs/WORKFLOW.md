@@ -1,102 +1,101 @@
-# Flujo Operativo
+# Flujo operativo
 
-## 1. Preparar lista de trabajo
+## 1. Preparar el catálogo
 
-Opcion actual recomendada:
+Sincronizar `output_csv` desde el panel Google Sheets o exportarlo como CSV
+y configurar su ruta con `PRODUCTOS_FILE` en `.env`. Sheets requiere la
+configuración descrita en [README.md](../README.md); la lectura deja un
+snapshot CSV local y no guarda el JSON de credenciales.
 
-1. Abrir Google Sheets `scripts web`.
-2. Ir a `output_csv`.
-3. Exportar como CSV.
-4. Guardarlo en la carpeta del proyecto.
-5. Configurar `.env`:
+El cargador reconoce aliases de SKU, nombre, stock, fotos y miniatura. Si no
+encuentra una columna SKU, el formato `output_csv` usa la primera columna como
+identificador. Los SKU duplicados se rechazan para evitar asignaciones
+ambiguas. Revisar los encabezados y el catálogo antes de comenzar.
 
-```env
-PRODUCTOS_FILE=output_csv.csv
-```
+`Cola de trabajo` incluye productos con stock positivo y foto principal sin
+asignar. El stock vacío o desconocido no acredita disponibilidad. `Pendientes`
+también considera imágenes locales y workflow; trabajo preparado puede seguir
+en la cola hasta actualizar y sincronizar el catálogo.
 
-La app detecta:
+## 2. Buscar y revisar
 
-- SKU desde la primera columna si no encuentra columna `SKU`;
-- nombre desde `NOMBRE DEL PRODUCTO`;
-- stock desde columnas tipo `STOCK` o `STOCK DISPONIBLE`;
-- miniatura desde columnas tipo `MINIATURA`.
+Elegir el producto y verificar SKU, nombre y término de búsqueda. Se puede
+buscar online, subir archivo, pegar URL directa o usar Drive configurado.
+Los resultados oficiales se priorizan cuando están disponibles; comprobar
+siempre modelo, marca y especificaciones.
 
-## 2. Trabajar productos pendientes
+Las previsualizaciones remotas se descargan en Python y se sirven localmente.
+Si falla una descarga, revisar `Abrir fuente` o elegir otra entrada. Drive es
+de solo lectura y su listado está paginado; no sube ni modifica archivos.
 
-En la app:
+En la pestaña Drive, pulsar `Buscar archivos en Drive`, elegir una página y
+`Cargar previsualizaciones de esta página`. Se muestran hasta cuatro por página;
+las demás se conservan disponibles al cambiar de página. Otras interacciones
+no disparan descargas de Drive. Una preview fallida muestra un aviso.
 
-1. Elegir filtro `Cola de trabajo`.
-2. Seleccionar producto.
-3. Revisar SKU, nombre y busqueda sugerida.
-4. Buscar imagenes o importar manualmente.
+## 3. Aprobar y guardar
 
-## 3. Aprobar imagenes
+1. Pulsar `Usar como 1`, `2`, `3` o `4` para abrir el editor del SKU elegido.
+2. Ajustar ocupación y posición, revisando el canvas final.
+3. Pulsar `Guardar como N`. Solo este guardado aprobado crea el JPEG.
+4. Si existe la variante, revisar y confirmar la sobrescritura o cancelar
+   para conservar el archivo anterior.
 
-Cada imagen debe revisarse visualmente.
+Las variantes son `SKU_1.jpg` (principal), `SKU_2.jpg`, `SKU_3.jpg` y
+`SKU_4.jpg` (adicionales). Guardar la principal genera `SKU_mini.jpg` mediante
+un resize directo de la composición, sin reaplicar escala ni márgenes.
 
-Opciones:
+Por defecto se usan 1000 × 1000 píxeles y miniatura de 300 × 300. `CANVAS_SIZE`
+y `MINI_SIZE` permiten cambiarlos; el texto de las columnas de Sheets no
+modifica esas dimensiones. EXIF se corrige y la proporción se conserva sobre
+fondo blanco.
 
-- Buscar online.
-- Pegar URL directa.
-- Subir archivo local.
+`Guardar producto` conserva búsqueda editada y candidatos. No sustituye el
+botón de guardado del editor ni aprueba la imagen en previsualización.
 
-Variantes:
+## 4. Preparar y confirmar la subida
 
-- `sku_1`: imagen principal.
-- `sku_2`, `sku_3`, `sku_4`: adicionales.
-- `mini`: se genera automaticamente desde `sku_1`.
+Con `SKU_1.jpg` y `SKU_mini.jpg` locales el conjunto alcanza
+`imagenes_generadas` y permite marcar `Listo FileZilla`. Verificar las
+variantes adicionales necesarias para el producto.
 
-## 4. Preparar subida
+Subir los JPEG manualmente con FileZilla. Volver a la app y pulsar
+`Confirmar subido` solo después de verificar la carga. Tener imágenes ya
+asignadas en Sheets no acredita una subida nueva desde esta PC.
 
-Cuando existan:
+## 5. Actualizar el catálogo
 
-- `SKU_1.jpg`
-- `SKU_mini.jpg`
+Para trabajo confirmado como subido, `Generar CSV para output_csv y data_map_1`
+produce `output/output_csv_updates.csv` y `output/data_map_1_ready.csv`.
+Revisarlos antes de aplicarlos.
 
-El producto queda en estado `imagenes_generadas`.
+Si hay credenciales de escritura, abrir el panel `Actualizar Google Sheets
+(con vista previa)`, preparar y revisar la vista previa y pulsar
+`Aplicar cambios mostrados`. Se revalidan SKU, encabezados y contenido; si
+cambiaron, volver a preparar la vista previa. La escritura directa es sobre
+`output_csv`; generar el CSV de `data_map_1` no actualiza esa hoja ni confirma
+el estado de mapeo automáticamente.
 
-Luego marcar:
+La app también comprueba que los archivos locales y el destino coincidan con
+la vista previa. Solo marca como actualizados los SKU de las celdas escritas.
 
-```text
-Listo FileZilla
-```
+Sincronizar de nuevo para reflejar las imágenes asignadas en el catálogo.
+`pendientes.csv` se genera desde el estado pendiente y no acredita una subida.
 
-## 5. Subir por FileZilla
+## 6. Conservar el trabajo
 
-La app no sube por FTP por seguridad.
+SQLite (`data/solutec.db`) guarda workflow, búsqueda guardada y auditoría;
+el CSV es el catálogo operativo y los JPEG el inventario físico. JSON conserva
+cachés, candidatos y entradas legacy, sin ser otra autoridad de workflow.
 
-El operador:
+Cerrar la app antes de respaldar o mover catálogo, `.env`, `data/` y `output/`.
+Preservar JSON legacy y `.corrupt`; ante datos divergentes decidir la
+recuperación antes de modificar la base. Consultar
+[TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
 
-1. Abre carpeta local desde la app.
-2. Sube archivos por FileZilla.
-3. Vuelve a la app.
-4. Marca `Confirmar subido`.
+## Criterios de revisión visual
 
-## 6. Generar datos para Sheets
-
-Cuando haya productos `subido_filezilla`, usar:
-
-```text
-Generar CSV para output_csv y data_map_1
-```
-
-Se generan:
-
-```text
-output/output_csv_updates.csv
-output/data_map_1_ready.csv
-```
-
-Estos archivos se revisan antes de copiar/pegar o automatizar escritura directa.
-
-## 7. Criterios de calidad de imagen
-
-Aceptar imagenes que:
-
-- muestren claramente el producto;
-- tengan fondo limpio o ecommerce;
-- no esten deformadas;
-- tengan resolucion suficiente;
-- no sean capturas, logos, iconos ni fotos con manos/personas salvo que sea inevitable.
-
-Rechazar imagenes dudosas y usar carga manual si la busqueda automatica no sirve.
+Aceptar imágenes del modelo correcto, nítidas, proporcionadas y con fondo
+apropiado. Rechazar capturas, logos aislados, fotografías ajenas al producto
+o contenido indebido. Una fuente oficial o un puntaje alto no reemplazan esa
+revisión. Usar un archivo local si la búsqueda no ofrece una imagen adecuada.

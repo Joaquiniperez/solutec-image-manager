@@ -1,5 +1,10 @@
 # Auditoría final — Solutec Image Manager
 
+> Documento histórico de julio de 2026. Sus conclusiones, números de tests y
+> declaraciones de disponibilidad no certifican la versión actual. Se conserva
+> la evidencia original; el seguimiento vigente está en
+> [Auditoría de estabilidad 2026-09-07](docs/AUDIT_2026-09-07.md).
+
 Fecha: 2026-07-27  
 Repo auditado: `solutec_image_manager`  
 Alcance: frontend Streamlit, backend completo (`src/*`), `config.py`, `launcher.py`, tests, scripts, configuración y empaquetado.

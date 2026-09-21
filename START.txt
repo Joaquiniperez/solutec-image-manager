@@ -1,186 +1,59 @@
-╔═══════════════════════════════════════════════════════════════════════════╗
-║                                                                           ║
-║               SOLUTEC IMAGE MANAGER - PROYECTO COMPLETADO                ║
-║                          v1.0 - 2024                                      ║
-║                                                                           ║
-╚═══════════════════════════════════════════════════════════════════════════╝
+SOLUTEC IMAGE MANAGER — INICIO
 
-🎉 ¡El proyecto está completamente listo para usar!
+WINDOWS CON INSTALADOR
+Ejecutar el instalador publicado y abrir el acceso directo. Incluye Python.
+Los datos están en %LOCALAPPDATA%\SolutecImageManager.
+Un instalador previo no incluye cambios de código aún no empaquetados.
 
-═══════════════════════════════════════════════════════════════════════════
+DESDE CÓDIGO (Python 3.11+)
+Windows: install.bat, luego run.bat.
+macOS/Linux: bash install.sh, luego bash run.sh.
+Los scripts usan el entorno virtual venv de esta carpeta.
+Abrir http://localhost:8501.
 
-📦 INSTALACIÓN (Primera vez - 2 minutos)
+PRODUCTOS
+Sincronizar output_csv desde el panel Google Sheets o configurar un CSV en
+PRODUCTOS_FILE dentro de .env. El CSV es el catálogo operativo/snapshot.
+La cola requiere stock positivo y foto principal sin asignar en el catálogo.
+El stock vacío o desconocido no acredita disponibilidad.
 
-  WINDOWS:
-  ───────
-  1. Abre una terminal (cmd.exe) en esta carpeta
-  2. Ejecuta: install.bat
-  3. Espera a que termine
+GUARDAR IMÁGENES
+1. Elegir el producto y revisar el SKU.
+2. Buscar online, subir archivo, pegar URL o usar Drive configurado.
+3. Pulsar Usar como 1, 2, 3 o 4 para abrir el editor.
+4. Revisar y ajustar; pulsar Guardar como N para crear el JPEG.
+5. Guardar la variante 1 también crea SKU_mini.jpg.
+6. Confirmar una sobrescritura solo si se quiere reemplazar el archivo.
 
-  macOS / Linux:
-  ──────────────
-  1. Abre una terminal en esta carpeta
-  2. Ejecuta: bash install.sh
-  3. Espera a que termine
+Elegir un candidato NO guarda automáticamente. Guardar producto conserva
+búsqueda y candidatos; no aprueba la imagen aún abierta en el editor.
+Por defecto: SKU_1.jpg a SKU_4.jpg = 1000x1000; SKU_mini.jpg = 300x300.
 
-═══════════════════════════════════════════════════════════════════════════
+SUBIDA Y REGISTRO
+Con principal y miniatura, marcar Listo FileZilla. Subir manualmente los JPEG,
+luego Confirmar subido. Revisar los CSV para output_csv y data_map_1.
+El panel Sheets permite vista previa y escritura en output_csv con permisos.
+Generar el CSV de data_map_1 no modifica esa hoja automáticamente.
 
-🚀 EJECUTAR LA APLICACIÓN (Cada vez que quieras usarla)
+DATOS Y RESPALDO
+data/solutec.db: autoridad del workflow, búsqueda guardada y auditoría.
+output/imagenes_aprobadas/: JPEG aprobados, inventario físico local.
+data/cache_busquedas.json y candidatos.json: auxiliares.
+estado_imagenes.json: entrada legacy conservada, no autoridad actual.
+Cerrar la app y respaldar catálogo, .env, data/ y output/ antes de reinstalar
+o moverla. No borrar JSON ni respaldos .corrupt para resolver errores.
 
-  WINDOWS:
-  ───────
-  • Doble clic en: run.bat
-  
-  O en terminal:
-  • Escribe: run.bat
+DOCUMENTACIÓN
+QUICKSTART.md — guía operativa breve.
+README.md — configuración, instalación y comandos.
+TROUBLESHOOTING.md — diagnóstico y recuperación.
+docs/ARCHITECTURE.md — arquitectura actual.
+docs/AUDIT_2026-09-07.md — evidencia de pruebas y pendientes.
 
-  macOS / Linux:
-  ──────────────
-  • Abre terminal y escribe: bash run.sh
-
-  Se abrirá automáticamente en: http://localhost:8501
-
-═══════════════════════════════════════════════════════════════════════════
-
-📚 DOCUMENTACIÓN
-
-  QUICKSTART.md           → Inicio rápido (5 minutos)
-  README.md               → Guía completa
-  ARCHITECTURE.md         → Diseño técnico
-  TROUBLESHOOTING.md      → Solución de problemas
-  PROJECT_SUMMARY.md      → Resumen ejecutivo
-
-═══════════════════════════════════════════════════════════════════════════
-
-✨ CARACTERÍSTICAS PRINCIPALES
-
-  ✅ Cargar productos desde CSV
-  ✅ Buscar imágenes en DuckDuckGo (gratuito, sin API key)
-  ✅ Subir imágenes desde tu PC
-  ✅ Descargar de URLs
-  ✅ Procesar automáticamente (1000x1000px + miniaturas)
-  ✅ Guardar estado persistente (JSON)
-  ✅ Generar reportes CSV
-  ✅ UI intuitiva con Streamlit
-
-═══════════════════════════════════════════════════════════════════════════
-
-📋 ARCHIVO DE PRODUCTOS
-
-  El archivo "productos.csv" ya tiene 10 productos de ejemplo.
-  
-  Puedes:
-  • Usar los ejemplos tal como están
-  • Editar en Excel y reemplazar con tus productos
-  • Agregar/eliminar filas
-  
-  Formato requerido:
-  SKU,PRODUCTO,BUSQUEDA
-  SKU001,Nombre del Producto,Término de búsqueda
-
-═══════════════════════════════════════════════════════════════════════════
-
-🎯 PRIMER USO - PASO A PASO
-
-  1. Instala (install.bat o bash install.sh)
-  
-  2. Ejecuta (run.bat o bash run.sh)
-  
-  3. En la app:
-     • Selecciona un producto del panel izquierdo
-     • Haz clic en "🔍 Buscar imágenes"
-     • Selecciona una imagen
-     • Elige variante (1, 2 o 3)
-     • ¡Listo! Se procesa automáticamente
-  
-  4. Repite para más productos
-  
-  5. Genera reporte: "💾 Generar pendientes.csv"
-
-═══════════════════════════════════════════════════════════════════════════
-
-🔧 REQUISITOS DEL SISTEMA
-
-  • Python 3.11 o superior
-  • 100 MB de espacio libre
-  • Conexión a internet (para buscar imágenes)
-  • Navegador web moderno
-
-═══════════════════════════════════════════════════════════════════════════
-
-💾 DATOS Y ARCHIVOS
-
-  Los archivos se guardan automáticamente en:
-  
-  data/
-  ├── estado_imagenes.json    (Estado de aprobaciones)
-  ├── cache_busquedas.json    (Búsquedas previas)
-  └── candidatos.json         (Imágenes candidatas)
-  
-  output/
-  ├── imagenes_aprobadas/     (Imágenes procesadas)
-  └── pendientes.csv          (Reporte de pendientes)
-
-  ✅ No se pierden datos al cerrar la aplicación
-
-═══════════════════════════════════════════════════════════════════════════
-
-❓ ¿PROBLEMAS?
-
-  Ver: TROUBLESHOOTING.md
-  
-  Problemas comunes:
-  • Python no encontrado → Instala Python 3.11+
-  • CSV no encontrado → Verifica que esté en la raíz
-  • Imagen muy pequeña → Busca imágenes de alta resolución
-  • Lentitud → Primera búsqueda tarda más (luego usa caché)
-
-═══════════════════════════════════════════════════════════════════════════
-
-✅ VERIFICACIÓN RÁPIDA
-
-  Para verificar que todo está bien, ejecuta:
-  
-  python test_app.py
-  
-  Debe mostrar "✅ PASS" en todos los tests.
-
-═══════════════════════════════════════════════════════════════════════════
-
-🎓 PRÓXIMOS PASOS (FASE 2)
-
-  El proyecto actual v1.0 incluye:
-  • Búsqueda DuckDuckGo
-  • Carga manual de archivos
-  • Descarga de URLs
-  • Procesamiento de imágenes
-  
-  Próximamente (Fase 2):
-  • Integración Google Drive
-  • Integración Datamap1
-  • Exportación a OutputCSV
-  • Batch processing
-  • API REST
-
-═══════════════════════════════════════════════════════════════════════════
-
-📞 CONTACTO & SOPORTE
-
-  Consulta la documentación incluida:
-  • README.md para guía completa
-  • ARCHITECTURE.md para diseño técnico
-  • TROUBLESHOOTING.md para problemas
-
-═══════════════════════════════════════════════════════════════════════════
-
-🚀 AHORA SÍ, ¡A COMENZAR!
-
-  Ejecuta en terminal:
-  
-  WINDOWS:     install.bat
-  macOS/Linux: bash install.sh
-
-═══════════════════════════════════════════════════════════════════════════
-
-¡Gracias por usar Solutec Image Manager! 🎉
-
+VERIFICACIÓN DESDE CÓDIGO
+Instalar requirements-dev.txt en el entorno de desarrollo y ejecutar:
+python -m pytest -q
+python test_app.py
+python scripts\smoke_pipeline.py
+python -m pip check
+Estas comprobaciones no reemplazan revisar las interacciones y permisos reales.

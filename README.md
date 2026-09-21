@@ -17,8 +17,11 @@ La herramienta esta pensada para que la pueda usar cualquier operador en una PC 
   - `SKU_3.jpg`
   - `SKU_4.jpg`
   - `SKU_mini.jpg`
-- Persiste catálogo e historial auditable en SQLite (`data/solutec.db`) y conserva
-  compatibilidad con el estado JSON de versiones anteriores.
+- Guarda workflow, búsqueda editada e historial auditable en SQLite (`data/solutec.db`).
+  El catálogo operativo se carga desde el CSV configurado, snapshot de Sheets o
+  entrada local; SQLite conserva una copia parcial de sus campos.
+- Importa el estado JSON antiguo solo para SKUs ausentes en SQLite y preserva
+  el archivo original. JSON ya no es autoridad del workflow.
 - Permite marcar productos como listos para FileZilla y confirmados como subidos.
 - Genera CSV auxiliares para `output_csv` y `data_map_1`.
 - Permite previsualizar las celdas exactas antes de actualizar `output_csv`; detecta
@@ -26,7 +29,8 @@ La herramienta esta pensada para que la pueda usar cualquier operador en una PC 
 
 ## Decision de tamanos
 
-La app genera imagen principal en `1000x1000` y miniatura en `300x300`.
+Por defecto, las variantes 1–4 se generan en `1000x1000` y la miniatura en
+`300x300`. `CANVAS_SIZE` y `MINI_SIZE` controlan esos tamaños.
 
 Aunque `data_map_1` diga `Foto 1 (1200x1200)`, se mantiene `1000x1000` internamente porque:
 
@@ -48,6 +52,10 @@ acceso directo y guarda los archivos de trabajo en:
 %LOCALAPPDATA%\SolutecImageManager
 ```
 
+Ese instalador publicado no incorpora las correcciones posteriores del
+repositorio hasta que se reconstruya y publique una nueva versión. Consultar
+la auditoría vigente para distinguir código verificado y artefacto distribuido.
+
 Al abrirse por primera vez descarga automáticamente la hoja pública
 `output_csv`. La escritura en Sheets continúa deshabilitada hasta configurar
 una cuenta de servicio.
@@ -63,10 +71,10 @@ python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-4. Instalar dependencias:
+4. Instalar dependencias de desarrollo y pruebas:
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 ```
 
 5. Copiar configuracion:
@@ -81,7 +89,8 @@ Copy-Item .env.example .env
 streamlit run app.py
 ```
 
-Abrir: http://localhost:8501
+Abrir: http://localhost:8501. Para ejecutar sin herramientas de desarrollo,
+usar `requirements-lock.txt`; `requirements.txt` enumera las dependencias directas.
 
 ## Configuracion
 
@@ -126,7 +135,16 @@ La aplicación nunca almacena el JSON de credenciales. `.gitignore` excluye
 8. Cuando existan `SKU_1.jpg` y `SKU_mini.jpg`, marcar `Listo FileZilla`.
 9. Subir manualmente por FileZilla.
 10. Confirmar `Subido FileZilla`.
-11. Generar CSV para `output_csv` y `data_map_1`.
+11. Generar y revisar los CSV para `output_csv` y `data_map_1`.
+12. Si configuraste credenciales de escritura, abrir `Actualizar Google Sheets
+    (con vista previa)`, pulsar `Preparar vista previa`, revisar SKU/celdas y
+    pulsar `Aplicar cambios mostrados`. La escritura directa es sobre `output_csv`;
+    `data_map_1` se entrega como CSV para revisión.
+
+`Usar como N` abre el editor; el JPEG se crea al pulsar `Guardar como N`.
+`Guardar producto` conserva la búsqueda editada y candidatos, no aprueba una
+imagen que siga en previsualización. Confirmar una sobrescritura reemplaza la
+variante elegida; cancelar conserva el archivo anterior.
 
 ## Archivos generados
 
@@ -148,20 +166,33 @@ data/candidatos.json
 
 ## Estados
 
-- `pendiente`: no hay imagenes locales.
-- `parcial`: hay alguna imagen, pero falta `SKU_1.jpg` o `SKU_mini.jpg`.
-- `imagenes_generadas`: existen `SKU_1.jpg` y `SKU_mini.jpg`.
+- `pendiente`: producto disponible sin imágenes locales ni asignadas en el
+  catálogo y sin un estado de trabajo más avanzado.
+- `sin_stock`: no tiene imágenes y el catálogo informa stock no disponible.
+- `parcial`: hay alguna imagen, pero no el conjunto principal + miniatura.
+- `imagenes_generadas`: principal y miniatura presentes, localmente o en el
+  catálogo. Esto no acredita una subida nueva por FileZilla.
 - `listo_filezilla`: operador marco que puede subirse.
 - `subido_filezilla`: operador confirmo subida manual.
-- `actualizado_output_csv`: reservado para integracion directa futura.
-- `mapeado_data_map_1`: reservado para integracion directa futura.
+- `actualizado_output_csv`: se aplicaron cambios mediante el panel Sheets.
+- `mapeado_data_map_1`: estado previsto para el mapeo posterior; generar un CSV
+  no actualiza esa hoja ni confirma el mapeo automáticamente.
 - `error`: requiere revision manual.
+
+`Cola de trabajo` se basa en el catálogo: stock disponible y foto principal sin
+asignar. Puede seguir incluyendo trabajo preparado localmente hasta actualizar
+Sheets y volver a sincronizar. `Pendientes` tiene en cuenta también las imágenes
+ya preparadas. Con stock numérico, disponible significa `> 0`; un valor de
+stock vacío o desconocido no acredita disponibilidad. Completar ese dato antes
+de usar un CSV local como lista operativa.
 
 ## Verificacion
 
 ```powershell
 python -m pytest
 python test_app.py
+python scripts\smoke_pipeline.py
+python -m pip check
 ```
 
 ## Construir el instalador
@@ -172,8 +203,10 @@ Requiere Python e Inno Setup 6:
 .\build_installer.ps1
 ```
 
-El script ejecuta pytest y el smoke test integral antes de compilar. El
-resultado actual queda en `release\SolutecImageManager-Setup-1.1.8.exe`.
+El script instala `requirements-build.txt`, verifica dependencias y ejecuta
+pytest y el smoke test antes de compilar. Se detiene ante fallos y comprueba que
+se generaron artefactos nuevos. La versión se toma de `src/__init__.py` y debe
+coincidir con el instalador. Construir no publica una release en GitHub.
 
 ## Google Drive
 
@@ -190,7 +223,13 @@ GOOGLE_DRIVE_FOLDER_ID=ID_DE_LA_CARPETA
 
 La integración es de solo lectura. Lista imágenes con paginación, busca por
 SKU o nombre y descarga el archivo mediante la API antes de pasarlo por el
-mismo procesamiento de imágenes.
+mismo procesamiento de imágenes. Aplica esperas y reintentos acotados para
+fallos transitorios; los errores de permisos requieren revisar la configuración.
+
+Pulsar `Buscar archivos en Drive` y luego `Cargar previsualizaciones de esta
+página`. Cada página contiene hasta cuatro archivos; cambiar de página permite
+revisar los restantes. La carga es explícita para evitar descargas al operar
+otras pestañas.
 
 ## Prueba integral sin interfaz
 
@@ -205,7 +244,13 @@ python scripts\smoke_pipeline.py
 - Si el CSV real tiene otros nombres de columnas: revisar `src/product_loader.py`, se detectan aliases por nombre.
 - Si DuckDuckGo no devuelve buenos resultados: editar manualmente la busqueda o usar URL/archivo local.
 - Si Sheets indica conflicto: volver a generar la vista previa; otra persona o proceso
-  modificó esa celda desde la lectura.
+  modificó la celda, la identidad de la fila o la estructura desde la lectura.
+
+Antes de mover o reinstalar, cerrar la app y respaldar el catálogo, `.env`,
+`data/` y `output/`. Conservar los JSON legacy y cualquier respaldo `.corrupt`;
+no borrarlos como método de recuperación. Las credenciales permanecen en su
+ubicación privada. La evidencia de verificación vigente está en
+[`docs/AUDIT_2026-09-07.md`](docs/AUDIT_2026-09-07.md).
 
 ## Seguridad operativa
 

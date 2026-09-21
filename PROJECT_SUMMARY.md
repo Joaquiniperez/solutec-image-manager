@@ -1,372 +1,87 @@
-# 📦 RESUMEN DEL PROYECTO COMPLETADO
+# Resumen del proyecto
 
-## ✅ Proyecto Creado: Solutec Image Manager v1.0
+Solutec Image Manager es una aplicación local Python/Streamlit para preparar
+imágenes de productos y registrar su carga. El operador revisa y aprueba cada
+imagen; la subida con FileZilla es manual.
 
-Aplicación web completa en Python + Streamlit para gestionar imágenes de productos de ecommerce.
+## Alcance existente
 
----
+- Catálogo desde CSV local o snapshot sincronizado de `output_csv` en Sheets.
+- Cola según stock disponible y foto principal faltante en el catálogo;
+  estado pendiente que también considera archivos locales y workflow.
+- Búsqueda con SafeSearch, moderación, relevancia y prioridad a fuentes
+  oficiales conocidas. La galería Raptor tiene extracción específica.
+- Entrada por búsqueda, archivo local, URL directa y Google Drive de solo lectura.
+- Editor con composición proporcional sobre fondo blanco y aprobación manual.
+- Cuatro variantes JPEG `SKU_1.jpg` a `SKU_4.jpg`; miniatura `SKU_mini.jpg`
+  derivada de la composición principal al guardar la variante 1.
+- Workflow FileZilla, exportación CSV y escritura en `output_csv` con vista
+  previa y control de cambios concurrentes. `data_map_1` se entrega como CSV.
+- Empaquetado Windows con PyInstaller e Inno Setup; el instalador incluye Python.
 
-## 📂 Estructura de Archivos
+## Arquitectura y datos
 
-```
-solutec_image_manager/
-│
-├── 📄 ARCHIVOS PRINCIPALES
-├── app.py                    # ⭐ Aplicación Streamlit (UI principal)
-├── config.py                 # Configuración centralizada
-├── requirements.txt          # Dependencias Python
-├── productos.csv             # Base de datos (10 ejemplos)
-├── .env                      # Variables de entorno
-├── .env.example              # Plantilla .env
-│
-├── 📚 DOCUMENTACIÓN
-├── README.md                 # Guía completa
-├── QUICKSTART.md             # Inicio rápido (5 min)
-├── TROUBLESHOOTING.md        # Solución de problemas
-├── ARCHITECTURE.md           # Diseño técnico detallado
-│
-├── 🧪 TESTING & SETUP
-├── test_app.py               # Verificación de salud
-├── install.bat               # Setup Windows
-├── install.sh                # Setup macOS/Linux
-├── run.bat                   # Iniciar Windows
-├── run.sh                    # Iniciar macOS/Linux
-│
-├── 📁 data/                  # Datos persistentes
-│   ├── estado_imagenes.json  # Estado de aprobaciones
-│   ├── cache_busquedas.json  # Cache de búsquedas
-│   └── candidatos.json       # Imágenes candidatas
-│
-├── 📁 output/                # Archivos de salida
-│   ├── imagenes_aprobadas/   # Imágenes procesadas (JPG)
-│   └── pendientes.csv        # Reporte de productos pendientes
-│
-└── 📁 src/                   # Módulos Python
-    ├── __init__.py           # Package marker
-    ├── storage.py            # 📦 Gestión JSON (StorageManager)
-    ├── image_processing.py   # 🎨 Procesamiento Pillow (ImageProcessor)
-    ├── search_ddg.py         # 🔍 Búsqueda DuckDuckGo (DDGImageSearcher)
-    └── product_loader.py     # 📋 Carga CSV (ProductLoader)
-```
+| Componente | Responsabilidad |
+| --- | --- |
+| `app.py` | Interfaz e interacción por SKU; aprobación y confirmaciones |
+| `config.py` | Rutas, tamaños y calidad de imagen |
+| `src/product_loader.py` | Normalizar el catálogo y validar identidades |
+| `src/database.py` | SQLite: workflow, búsqueda guardada y auditoría |
+| `src/storage.py` | Fachada del workflow e I/O de cachés auxiliares |
+| `src/workflow.py` | Reglas de estado, nombres y exportaciones |
+| `src/search_ddg.py`, `src/official_sources.py` | Descubrimiento y filtrado de candidatos |
+| `src/image_processing.py` | Descarga, EXIF, composición, JPEG y miniatura |
+| `src/google_sheets.py`, `src/google_drive.py` | Integraciones remotas acotadas |
 
----
+SQLite en `data/solutec.db` es la autoridad de workflow y auditoría. El CSV
+configurado es el catálogo operativo; la tabla SQLite de productos conserva
+solo una copia parcial. Los JPEG determinan el inventario físico local y las
+columnas del catálogo indican imágenes asignadas externamente.
 
-## 🎯 Funcionalidades Implementadas
+`session_state` conserva la interacción transitoria; seleccionar una imagen
+no la guarda. Los JSON de caché y candidatos son auxiliares. El JSON antiguo
+de estado se conserva como entrada de migración para SKUs sin workflow en
+SQLite, sin sobrescribir decisiones ya persistidas.
 
-### ✅ Core Features v1.0
+## Flujo operativo
 
-| Característica | Estado | Descripción |
-|---|---|---|
-| **Cargar CSV** | ✅ | Lee productos.csv (SKU, PRODUCTO, BUSQUEDA) |
-| **Buscar Online** | ✅ | DuckDuckGo gratuito, sin API key |
-| **Subir Archivos** | ✅ | JPG, PNG, WebP desde PC |
-| **Pegar URL** | ✅ | Descargar desde cualquier URL |
-| **Procesar Imágenes** | ✅ | 1000x1000px, centrado, fondo blanco |
-| **Miniaturas** | ✅ | SKU_mini.jpg 300x300px automática |
-| **Validación** | ✅ | Tamaño mínimo 300x300px |
-| **Persistencia** | ✅ | JSON (estado, caché, candidatos) |
-| **UI Intuitiva** | ✅ | Streamlit con sidebar + tabs |
-| **Reporte CSV** | ✅ | pendientes.csv con productos sin imagen |
+Seleccionar producto, obtener un candidato y pulsar `Usar como N` para abrir
+el editor. Tras revisar, `Guardar como N` crea el JPEG; guardar la variante 1
+crea además la miniatura. Las salidas por defecto son 1000 × 1000 y 300 × 300.
+`Guardar producto` conserva la búsqueda y candidatos, no aprueba una imagen.
 
-### 📋 Características v1.0
+Con principal y miniatura locales se puede marcar `Listo FileZilla`; después
+de la subida manual, `Confirmar subido`. Revisar los exportables o preparar y
+aplicar la vista previa de `output_csv`. Un cambio remoto de identidad o
+contenido obliga a reconstruir esa vista previa.
 
-- ✅ Panel lateral con productos (Pendientes/Aprobados)
-- ✅ Búsqueda con caché inteligente (no repite)
-- ✅ Grid de imágenes con 4 imágenes por fila
-- ✅ Botones para elegir variante (1, 2, 3)
-- ✅ Previsualización de imágenes aprobadas
-- ✅ Eliminación de imágenes con confirmación
-- ✅ Estadísticas en tiempo real
-- ✅ Manejo robusto de errores
-- ✅ Sin rembg (no elimina fondos automáticamente)
+La detección de fuentes oficiales depende de los sitios y buscadores;
+los resultados siempre requieren revisión humana. La moderación de metadatos
+no es una clasificación visual infalible.
 
----
+## Instalación y verificación
 
-## 🛠️ Stack Técnico
+La versión de código se declara en `src/__init__.py`. Las versiones fijadas
+de ejecución están en `requirements-lock.txt`; dependencias directas en
+`requirements.txt`, herramientas de pruebas en `requirements-dev.txt` y de
+empaquetado en `requirements-build.txt`.
 
-### Backend
-- **Python 3.11+**
-- **Streamlit 1.35.0** - Framework web
-- **Pillow 10.1.0** - Procesamiento imágenes
-- **Pandas 2.1.3** - Manejo CSV/DataFrames
-- **DDGS 3.9.17** - Búsqueda DuckDuckGo
-- **Requests 2.31.0** - HTTP requests
-- **python-dotenv 1.0.0** - Variables entorno
+Para desarrollo con Python 3.11+, seguir [README.md](README.md). Las
+comprobaciones principales son:
 
-### Datos
-- **JSON** - Persistencia (estado, caché)
-- **CSV** - Base de productos
-- **JPEG** - Imágenes procesadas
-
-### Desarrollo
-- **Git** - Control versiones
-- **.gitignore** - Archivos ignorados
-- **.env** - Configuración local
-
----
-
-## 🚀 Cómo Usar
-
-### 1️⃣ Instalación (Windows)
-```bash
-# Doble clic en install.bat
-# O terminal:
-install.bat
-```
-
-### 2️⃣ Instalación (macOS/Linux)
-```bash
-bash install.sh
-```
-
-### 3️⃣ Iniciar Aplicación
-```bash
-# Windows
-run.bat
-
-# macOS/Linux
-bash run.sh
-```
-
-### 4️⃣ Abrir en Navegador
-```
-http://localhost:8501
-```
-
----
-
-## 📊 Estructura de Datos
-
-### estado_imagenes.json
-```json
-{
-  "SKU001": {
-    "sku_1": "SKU001_1.jpg",
-    "sku_2": null,
-    "sku_3": null,
-    "status": "aprobado",
-    "notas": ""
-  }
-}
-```
-
-### cache_busquedas.json
-```json
-{
-  "Dell XPS 13 laptop": [
-    {
-      "title": "Imagen título",
-      "image_url": "https://...",
-      "page_url": "https://...",
-      "source": "example.com"
-    }
-  ]
-}
-```
-
-### candidatos.json
-```json
-{
-  "SKU001": [
-    {"title": "...", "image_url": "...", ...}
-  ]
-}
-```
-
----
-
-## 📈 Estadísticas del Código
-
-```
-src/storage.py              ~180 líneas    - Persistencia JSON
-src/image_processing.py     ~220 líneas    - Pillow + descargas
-src/search_ddg.py           ~70 líneas     - DuckDuckGo
-src/product_loader.py       ~90 líneas     - CSV loading
-app.py                      ~600 líneas    - Streamlit UI
-
-Total código:               ~1200 líneas
-Total documentación:        ~2000 líneas
-Archivos de configuración:  ~200 líneas
-```
-
----
-
-## 🔄 Flujo de Uso Típico
-
-```
-1. Usuario abre app.py
-   ↓
-2. Selecciona producto del sidebar
-   ↓
-3. Elige una de 4 opciones:
-   ├─ 🔍 Buscar en DuckDuckGo
-   ├─ 📤 Subir desde PC
-   ├─ 🔗 Pegar URL
-   └─ 👁️ Ver aprobadas
-   ↓
-4. Selecciona imagen + variante (1/2/3)
-   ↓
-5. Automáticamente:
-   ├─ Descarga/sube
-   ├─ Valida tamaño
-   ├─ Procesa (1000x1000)
-   ├─ Genera mini (300x300)
-   ├─ Guarda en output/
-   └─ Marca como aprobado
-   ↓
-6. Repite para más imágenes/variantes
-   ↓
-7. Genera reporte pendientes.csv
-```
-
----
-
-## 🎨 Procesamiento de Imágenes
-
-### Pipeline
-```
-Imagen Original (cualquier tamaño)
-    ↓
-Descargar o cargar desde archivo
-    ↓
-Validar: mínimo 300x300px ✓
-    ↓
-Convertir a RGB (manejo RGBA/PNG)
-    ↓
-Redimensionar manteniendo proporción
-    ↓
-Crear canvas 1000x1000px blanco
-    ↓
-Centrar imagen
-    ↓
-Guardar como JPEG (calidad 95%)
-    ↓
-Crear automáticamente SKU_mini.jpg (300x300)
-```
-
-### Ejemplos de Salida
-- **SKU001_1.jpg** - 1000x1000px, JPEG
-- **SKU001_2.jpg** - 1000x1000px, JPEG
-- **SKU001_3.jpg** - 1000x1000px, JPEG
-- **SKU001_mini.jpg** - 300x300px, JPEG
-
----
-
-## 🔒 Validaciones
-
-- ✅ Tamaño mínimo: 300x300px
-- ✅ Formatos permitidos: JPG, PNG, WebP
-- ✅ MIME type validation
-- ✅ User-Agent en descargas
-- ✅ Timeout en requests
-- ✅ Try-catch en todo el código
-- ✅ No sobrescribe sin confirmación
-
----
-
-## 📝 Documentación Incluida
-
-| Archivo | Propósito |
-|---|---|
-| **README.md** | Guía completa (instalación, uso, características) |
-| **QUICKSTART.md** | Inicio en 5 minutos |
-| **ARCHITECTURE.md** | Diseño técnico, diagramas, flujos |
-| **TROUBLESHOOTING.md** | Solución de problemas comunes |
-| **config.py** | Configuración centralizada |
-| **test_app.py** | Verificación de salud del sistema |
-
----
-
-## 🧪 Testing
-
-Ejecutar verificación:
-```bash
+```powershell
+python -m pytest -q
 python test_app.py
+python scripts\smoke_pipeline.py
+python -m pip check
 ```
 
-Verifica:
-- ✅ Todos los imports
-- ✅ Directorios existen
-- ✅ StorageManager funciona
-- ✅ ProductLoader carga CSV
-- ✅ ImageProcessor inicializa
-- ✅ DDGImageSearcher disponible
+`build_installer.ps1` ejecuta verificaciones antes de empaquetar y debe abortar
+si fallan. Construir un instalador no publica una release. Un instalador
+existente no incorpora los cambios del código hasta reconstruirse.
 
----
-
-## 🚀 Próximas Fases
-
-### Fase 2 (Integraciones)
-- [ ] Google Drive API
-- [ ] Datamap1 integration
-- [ ] OutputCSV export
-- [ ] Batch processing
-- [ ] Webhooks
-
-### Fase 3 (Optimizaciones)
-- [ ] Base de datos SQL
-- [ ] Cache Redis
-- [ ] Background jobs (Celery)
-- [ ] API REST
-- [ ] PWA/Mobile
-
-### Fase 4 (Features Avanzadas)
-- [ ] AI background removal (rembg)
-- [ ] Smart crop
-- [ ] Quality scoring
-- [ ] A/B testing
-- [ ] Analytics
-
----
-
-## 📋 Checklist de Entrega
-
-- ✅ Código Python modular y documentado
-- ✅ UI Streamlit completa y funcional
-- ✅ Persistencia en JSON
-- ✅ Búsqueda DuckDuckGo gratuita
-- ✅ Procesamiento de imágenes con Pillow
-- ✅ Validaciones robustas
-- ✅ Manejo de errores
-- ✅ Documentación completa
-- ✅ Scripts de instalación
-- ✅ Productos CSV de ejemplo
-- ✅ Configuración .env
-- ✅ .gitignore
-- ✅ test_app.py
-- ✅ README, QUICKSTART, TROUBLESHOOTING, ARCHITECTURE
-
----
-
-## 🎯 Resumen Ejecutivo
-
-**Solutec Image Manager v1.0** es una aplicación web lista para producción que permite:
-
-1. ✅ Cargar productos desde CSV
-2. ✅ Buscar imágenes online (DuckDuckGo)
-3. ✅ Subir imágenes manualmente
-4. ✅ Descargar desde URLs
-5. ✅ Procesar automáticamente (1000x1000px)
-6. ✅ Generar miniaturas
-7. ✅ Guardar estado persistente
-8. ✅ Generar reportes CSV
-
-**Sin dependencias complejas, sin API keys requeridas, instalación en 5 minutos.**
-
----
-
-## 💡 Características Destacadas
-
-🔹 **Caché Inteligente** - No repite búsquedas
-🔹 **Procesamiento Automático** - Imagen perfecta en 1 clic
-🔹 **Sin API Keys** - DuckDuckGo es gratuito
-🔹 **Persistencia Automática** - No pierdes trabajo
-🔹 **UI Intuitiva** - Fácil para cualquiera
-🔹 **Modular** - Código limpio y reutilizable
-🔹 **Documentado** - Guías completas incluidas
-
----
-
-**Proyecto completado y listo para usar.** 🎉
-
-Para comenzar: `install.bat` (Windows) o `bash install.sh` (Mac/Linux)
+La evidencia y las limitaciones verificadas se mantienen en
+[la auditoría vigente](docs/AUDIT_2026-09-07.md). Los informes históricos no
+certifican el estado actual. Consultar [arquitectura](docs/ARCHITECTURE.md),
+[flujo operativo](docs/WORKFLOW.md) y [solución de problemas](TROUBLESHOOTING.md)
+para el uso y mantenimiento.

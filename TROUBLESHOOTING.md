@@ -1,254 +1,165 @@
-# GUÍA DE SOLUCIÓN DE PROBLEMAS
+# Solución de problemas
 
-## ❌ Errores Comunes y Soluciones
+Antes de modificar datos, cerrar la app y respaldar catálogo, `.env`, `data/`
+y `output/`. En la aplicación instalada están bajo
+`%LOCALAPPDATA%\SolutecImageManager`; desde código las rutas dependen de `.env`.
+Conservar los JSON legacy y los respaldos `.corrupt`.
 
-### 1. "Module not found: streamlit"
+## Python o Streamlit no se encuentran
 
-**Problema:** Python no encuentra Streamlit
+El instalador Windows incluye Python. Los scripts `install.bat` / `install.sh`
+corresponden a la ejecución desde código y requieren Python 3.11 o superior.
+Si Windows muestra el acceso a Microsoft Store en vez de una versión al
+ejecutar `python --version`, corregir esa instalación o usar el instalador
+empaquetado de la app.
 
-**Solución:**
-```bash
-# Asegúrate de estar en el entorno virtual
-venv\Scripts\activate  # Windows
-source venv/bin/activate  # macOS/Linux
+Para desarrollo, en la carpeta del proyecto y con el entorno virtual activo:
 
-# Reinstala las dependencias
-pip install -r requirements.txt
+```powershell
+python --version
+python -m pip install -r requirements-dev.txt
+python -m pip check
+python -m streamlit run app.py
 ```
 
----
+Para uso desde código sin herramientas de prueba, `install.bat` instala
+`requirements-lock.txt` y `run.bat` usa el Python de `venv`. En macOS/Linux usar
+los scripts `.sh`. No actualizar paquetes individuales como primera solución:
+puede producir un entorno distinto al conjunto fijado en el proyecto.
 
-### 2. "CSV file not found: productos.csv"
+## No aparecen productos o la cola no coincide
 
-**Problema:** La app no encuentra el archivo CSV
+Revisar `PRODUCTOS_FILE`, los encabezados del CSV y el mensaje de carga de la
+app. El catálogo necesita SKU y nombre; los SKU duplicados se rechazan para
+evitar guardar imágenes o escribir en una fila equivocada.
 
-**Solución:**
-- Verifica que `productos.csv` esté en la raíz del proyecto
-- Comprueba el nombre exacto (sin espacios, puntuación correcta)
-- Abre la terminal en la carpeta correcta:
-  ```bash
-  cd path/to/solutec_image_manager
-  streamlit run app.py
-  ```
+`Cola de trabajo` incluye stock positivo y foto principal sin asignar en el
+catálogo. Un stock vacío o desconocido no se considera disponible.
+`Pendientes` además tiene en cuenta las imágenes locales y el workflow. Un
+producto con imágenes ya preparadas puede seguir en la cola hasta actualizar
+y sincronizar Sheets. Revisar que se detecten las columnas de imágenes y que
+el CSV sea el snapshot esperado antes de preparar nuevos archivos.
 
----
+Si la información remota cambió, usar `Sincronizar output_csv`. Si faltan
+permisos, revisar configuración y acceso de la cuenta de servicio; no vaciar
+SQLite para forzar una recarga.
 
-### 3. "Imagen muy pequeña: XXxYYpx (mínimo: 300x300px)"
+## La búsqueda o previsualización falla
 
-**Problema:** La imagen descargada es muy pequeña
+La búsqueda depende de servicios externos y puede fallar o devolver pocos
+candidatos. Revisar marca, modelo y especificaciones del término. Se priorizan
+fuentes oficiales conocidas cuando se encuentran resultados; no se garantiza
+que todos los fabricantes publiquen galerías accesibles o indexadas.
 
-**Solución:**
-- Busca imágenes de mayor resolución
-- En DuckDuckGo filtra por tamaño (Settings → Size → Large)
-- Intenta con otro término de búsqueda
-- Sube manualmente una imagen más grande
+Las miniaturas se descargan desde Python. Si aparece `No se pudo cargar la
+previsualización`, usar `Abrir fuente` para revisar la página o elegir otra
+fuente. Una URL puede expirar, bloquear descargas, exceder el límite de tamaño
+o devolver HTML en lugar de una imagen. Se puede subir un archivo local o
+pegar una URL directa JPG, PNG o WebP.
 
----
+No deshabilitar SafeSearch ni quitar la moderación para obtener más resultados.
+Revisar visualmente cada candidato y rechazar productos distintos aunque su
+título parezca correcto. Para informar un falso positivo o contenido indebido,
+guardar término, SKU y URL de origen sin volver a aprobar la imagen.
 
-### 4. "No se pudo descargar la imagen"
+## Elegí una imagen pero no aparece guardada
 
-**Problema:** El descarga falla
+`Usar como N` abre la previsualización. Ajustar la composición y pulsar
+`Guardar como N` para generar el JPEG. `Guardar producto` conserva búsqueda
+y candidatos, pero no aprueba la imagen abierta en el editor.
 
-**Causas posibles:**
-- URL inválida o expirada
-- El sitio web bloquea descargas automáticas
-- Sin conexión a internet
-- El archivo no es una imagen válida
+Comprobar el SKU activo, el mensaje de guardado y
+`output/imagenes_aprobadas/SKU_N.jpg`. Si el archivo ya existe, hay que confirmar
+la sobrescritura; cancelar mantiene el anterior. Guardar la variante 1 crea
+también `SKU_mini.jpg`. La miniatura no se elige como una quinta imagen
+independiente en la grilla.
 
-**Solución:**
-- Verifica que la URL sea correcta (empieza con http/https)
-- Intenta descargar la imagen en tu navegador primero
-- Usa otra imagen de otro sitio
-- Comprueba tu conexión de internet
+Si el guardado falla, revisar espacio libre y permisos en las rutas
+configuradas. Usar una carpeta propia con permisos de escritura; no es
+necesario ejecutar toda la app como administrador. No eliminar datos para
+resolver un error de permisos.
 
----
+## Tamaño o calidad inesperados
 
-### 5. "Error: Permission denied" o "Access denied"
+Por defecto las variantes 1–4 tienen 1000 × 1000 píxeles, la miniatura 300 × 300
+y la calidad JPEG es 92. Se configuran con `CANVAS_SIZE`, `MINI_SIZE` y
+`JPEG_QUALITY`. El nombre de una columna que mencione 1200 × 1200 no cambia
+estos ajustes.
 
-**Problema:** No hay permisos para crear/escribir archivos
+Las dimensiones aceptan enteros entre 1 y 10000; JPEG_QUALITY entre 1 y 100.
+Una variable vacía usa el valor por defecto. Si el valor es inválido, la app
+muestra qué variable corregir y detiene las operaciones hasta reiniciar.
 
-**Solución:**
-- En Windows: Ejecuta como Administrador
-  ```bash
-  # Click derecho en install.bat → "Run as administrator"
-  ```
-- En macOS/Linux: Verifica permisos
-  ```bash
-  chmod +x install.sh run.sh
-  bash install.sh
-  ```
+La composición conserva proporción y utiliza fondo blanco. Una imagen con
+pocos píxeles no gana detalle por guardarse en un canvas grande. Buscar una
+fuente mejor y ajustar su ocupación y posición en el editor. Si se rechaza por
+tamaño mínimo, revisar ambas dimensiones de la fuente; el mínimo por defecto
+es 300 píxeles por lado. Las imágenes grandes se reducen, sujetas a los límites
+de descarga y decodificación. La miniatura se obtiene de la composición
+principal ya guardada, sin volver a aplicar sus márgenes.
 
----
+## Drive no carga o responde lentamente
 
-### 6. La aplicación está lenta o se congela
+Revisar que Google Drive API esté habilitada, que `GOOGLE_DRIVE_FOLDER_ID`
+corresponda a la carpeta deseada y que esté compartida con la cuenta de servicio.
+La app pide acceso de solo lectura. Una carpeta con muchas imágenes requiere
+varias páginas; el listado tiene caché temporal.
 
-**Problema:** Streamlit no responde
+Primero pulsar `Buscar archivos en Drive`; después cargar las previsualizaciones
+de la página elegida. Se descargan hasta cuatro a la vez y se mantienen en
+la sesión para evitar repetir la descarga en otras interacciones.
 
-**Solución:**
-- Primera búsqueda en DDG puede tardar 10-30 segundos
-- Las búsquedas posteriores son más rápidas (caché)
-- Cierra otras pestañas del navegador
-- Reinicia Streamlit (Ctrl+C y vuelve a ejecutar)
-- Aumenta RAM disponible (cierra otras aplicaciones)
+La integración limita las esperas de red y reintenta fallos transitorios. Si
+se informa un error, revisar conexión/permisos y volver a solicitar el listado.
+Una credencial rechazada o una carpeta sin permiso no se resuelve aumentando
+los reintentos. Evitar insistir con clics mientras una petición está en curso.
 
----
+## Sheets informa un conflicto
 
-### 7. "Error processing image" o "Error saving image"
+Volver a preparar la vista previa y revisar SKU, encabezados y valores. La app
+rechaza una escritura si la fila, las columnas o su contenido cambiaron desde
+la lectura. La confirmación de sobrescritura no autoriza a escribir sobre una
+fila que ahora pertenece a otro SKU.
 
-**Problema:** Error al procesar/guardar la imagen
+La escritura directa actualiza `output_csv`. Exportar `data_map_1_ready.csv`
+no modifica `data_map_1`; ese archivo se revisa y aplica mediante el flujo
+operativo correspondiente.
 
-**Solución:**
-```bash
-# Verifica que exista la carpeta output
-# Crea manualmente si es necesario:
-mkdir output
-mkdir output/imagenes_aprobadas
+## JSON corrupto, migración o estado perdido
 
-# Luego reinicia la aplicación
-streamlit run app.py
+SQLite (`data/solutec.db`) es la autoridad del workflow y la auditoría.
+`estado_imagenes.json` es una entrada legacy: se importan únicamente SKUs sin
+workflow existente en SQLite y se preserva el original. Un archivo ilegible
+no debe considerarse una migración exitosa.
+
+No borrar `estado_imagenes.json`, `candidatos.json`, cachés ni respaldos
+`.corrupt`. Conservar una copia y revisar el error antes de restaurar un
+archivo válido. Los cachés no sustituyen el workflow. Si hay discrepancias
+entre un respaldo SQLite y datos legacy, decidir qué datos deben prevalecer
+antes de una intervención manual.
+
+Los JPEG son el inventario físico: comprobarlos además de la base. Restaurar
+solo SQLite no recupera archivos de imagen borrados. Un error de integridad
+de base requiere diagnóstico sobre una copia, no borrar la base y reiniciar.
+
+## Verificación y reporte
+
+En un entorno de desarrollo con datos de prueba:
+
+```powershell
+python -m pytest -q
+python test_app.py
+python scripts\smoke_pipeline.py
+python -m pip check
 ```
 
----
+Para observar un caso desde código, ejecutar
+`python -m streamlit run app.py --logger.level=debug`. La terminal muestra
+errores Python; la consola del navegador muestra errores del cliente.
+Un import exitoso o una respuesta HTTP 200 no prueban todo el flujo de trabajo.
 
-### 8. Las imágenes guardadas están de mala calidad
-
-**Problema:** Las imágenes procesadas se ven pixeladas
-
-**Solución:**
-- Asegúrate de descargar imágenes de ALTA RESOLUCIÓN
-- El canvas es 1000x1000px - imágenes pequeñas se agrandan
-- Si la fuente es 300x300px, la salida será borrosa
-- Busca imágenes de al menos 800x800px
-
----
-
-### 9. "JSON decode error" en data/
-
-**Problema:** Los archivos JSON están dañados
-
-**Solución:**
-```bash
-# Elimina los archivos JSON corruptos
-# Serán recreados automáticamente:
-rm data/estado_imagenes.json
-rm data/cache_busquedas.json
-rm data/candidatos.json
-
-# Reinicia la aplicación
-streamlit run app.py
-```
-
----
-
-### 10. Los cambios no se guardan
-
-**Problema:** Las imágenes aprobadas desaparecen al recargar
-
-**Solución:**
-- Verifica que `estado_imagenes.json` existe y tiene contenido
-- Revisa que `output/imagenes_aprobadas/` tiene los .jpg guardados
-- Si está vacío, las imágenes se perdieron
-- Copia de respaldo: `data/backup/` (si existe)
-
----
-
-## 🔍 Debugging Avanzado
-
-### Ver logs detallados
-
-**En Windows:**
-```bash
-streamlit run app.py --logger.level=debug
-```
-
-**En Terminal:**
-- Abre Herramientas de Desarrollador (F12 en Streamlit)
-- Console muestra errores JavaScript
-- Terminal muestra errores Python
-
-### Limpiar caché de Streamlit
-
-```bash
-streamlit cache clear
-```
-
-### Verificar que Python está correctamente instalado
-
-```bash
-python --version  # Debe ser 3.11 o superior
-pip --version
-```
-
-### Ver dependencias instaladas
-
-```bash
-pip list
-```
-
----
-
-## 📞 Información para Soporte
-
-Si necesitas reportar un error, incluye:
-
-1. **Versión de Python:**
-   ```bash
-   python --version
-   ```
-
-2. **Sistema Operativo:** (Windows 10/11, macOS, Linux)
-
-3. **Mensaje de error exacto** (copia de la terminal)
-
-4. **Pasos para reproducir** (qué hacías cuando ocurrió)
-
-5. **Contenido de `productos.csv`** (primeras 2-3 líneas)
-
----
-
-## ✅ Verificación de Salud
-
-Para verificar que todo está bien:
-
-```bash
-# 1. Activa venv
-venv\Scripts\activate  # Windows
-
-# 2. Verifica dependencias
-pip list | grep -E "streamlit|Pillow|requests|ddgs|pandas"
-
-# 3. Verifica estructura
-ls -la data/
-ls -la output/
-cat productos.csv | head -3
-
-# 4. Prueba import de módulos
-python -c "from src.storage import StorageManager; print('✅ storage OK')"
-python -c "from src.image_processing import ImageProcessor; print('✅ image_processing OK')"
-python -c "from src.search_ddg import DDGImageSearcher; print('✅ search_ddg OK')"
-python -c "from src.product_loader import ProductLoader; print('✅ product_loader OK')"
-
-# 5. Inicia la app
-streamlit run app.py
-```
-
-Si ves "✅ OK" en todos, ¡está listo para usar!
-
----
-
-## 📝 Checklist de Verificación
-
-Antes de reportar un problema, verifica:
-
-- [ ] Estoy en la carpeta correcta: `cd solutec_image_manager`
-- [ ] Entorno virtual activado: `source venv/bin/activate` o `venv\Scripts\activate`
-- [ ] Dependencias instaladas: `pip install -r requirements.txt`
-- [ ] `productos.csv` existe y tiene formato correcto
-- [ ] `data/` y `output/` existen
-- [ ] Sin caracteres especiales en rutas
-- [ ] Python 3.11+ instalado
-- [ ] Conexión a internet activa (para DuckDuckGo)
-
----
-
-**¡Listo! Si sigues teniendo problemas, contacta al equipo de soporte.**
+Al reportar un problema incluir versión de la app, si se ejecuta instalada o
+desde código, pasos, mensaje exacto, SKU afectado y encabezados relevantes del
+CSV. Ocultar credenciales y datos privados. Consultar
+[la auditoría vigente](docs/AUDIT_2026-09-07.md) para la evidencia de verificación
+y los límites pendientes.

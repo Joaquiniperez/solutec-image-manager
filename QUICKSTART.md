@@ -1,177 +1,74 @@
-# GUÍA RÁPIDA DE INICIO
+# Inicio rápido
 
-## ⚡ Primeros Pasos (5 minutos)
+## Instalar y abrir
 
-### Paso 1: Instalación (2 minutos)
+En Windows, el instalador publicado incluye Python. Ejecutarlo y abrir el
+acceso directo de Solutec Image Manager. Sus datos se guardan en
+`%LOCALAPPDATA%\SolutecImageManager`. Un instalador anterior no incorpora
+correcciones del repositorio hasta que se reconstruya y publique.
 
-**Windows:**
-```bash
-# Haz doble clic en install.bat
-# O ejecuta en terminal:
-install.bat
-```
+Para ejecutar desde código se necesita Python 3.11 o superior. En la carpeta
+del proyecto ejecutar `install.bat` y luego `run.bat` en Windows; en macOS/Linux,
+`bash install.sh` y `bash run.sh`. Los scripts usan un entorno virtual `venv`.
+Abrir [la aplicación local](http://localhost:8501).
 
-**macOS/Linux:**
-```bash
-bash install.sh
-```
+## Preparar los productos
 
-### Paso 2: Ejecutar la App (1 minuto)
+Usar `Google Sheets > Sincronizar output_csv` o configurar `PRODUCTOS_FILE`
+en `.env` con un CSV local. La sincronización guarda un snapshot CSV del
+catálogo. Ver [README.md](README.md) para configurar credenciales.
 
-**Windows:**
-```bash
-# Haz doble clic en run.bat
-# O ejecuta:
-run.bat
-```
+Un CSV local debe identificar SKU y producto. Para que un producto aparezca
+en la cola debe informar stock positivo y no tener asignada la foto principal.
+Un stock vacío o desconocido no demuestra disponibilidad. Revisar también
+las columnas de fotos y miniatura para no tratar imágenes existentes como faltantes.
 
-**macOS/Linux:**
-```bash
-bash run.sh
-```
+## Preparar una imagen
 
-Se abrirá en: http://localhost:8501
+1. Elegir `Cola de trabajo` y seleccionar el producto por SKU.
+2. Revisar o editar el término de búsqueda. Buscar online, subir un archivo,
+   pegar una URL directa o elegir una imagen de Drive si está configurado.
+3. En un candidato, pulsar `Usar como 1`, `2`, `3` o `4`: abre el editor.
+4. Revisar modelo, imagen, tamaño y posición. Pulsar `Guardar como N` para
+   crear el JPEG. Elegir un candidato por sí solo no guarda una imagen.
+5. Al guardar la variante 1 se genera también `SKU_mini.jpg` desde la
+   composición principal. Las variantes 2–4 son adicionales.
+6. Si el archivo ya existe, revisar la confirmación de sobrescritura. Cancelar
+   conserva el archivo anterior.
 
-### Paso 3: Cargar Productos (2 minutos)
+Los nombres son `SKU_1.jpg` a `SKU_4.jpg` y `SKU_mini.jpg`. Por defecto las
+variantes miden 1000 × 1000 píxeles y la miniatura 300 × 300; se configuran con
+`CANVAS_SIZE` y `MINI_SIZE`. La proporción del producto se conserva.
 
-1. El archivo `productos.csv` ya tiene datos de ejemplo
-2. Si quieres usar otros productos:
-   - Abre `productos.csv` con Excel o cualquier editor
-   - Reemplaza los datos
-   - Formato: `SKU,PRODUCTO,BUSQUEDA`
-   - Guarda como CSV (importante)
+`Guardar producto` conserva la búsqueda editada y los candidatos; no aprueba
+la imagen que siga abierta en el editor.
 
----
+## Subir y registrar el trabajo
 
-## 🎯 Flujo de Trabajo Básico
+Cuando estén la principal y la miniatura, marcar `Listo FileZilla`, subir los
+JPEG manualmente y después pulsar `Confirmar subido`. Generar y revisar los
+CSV auxiliares para `output_csv` y `data_map_1`.
 
-### Para cada producto:
+Si hay credenciales de escritura, el panel de Sheets permite preparar una
+vista previa y aplicar las celdas revisadas de `output_csv`. `data_map_1` se
+entrega como CSV; generar ese archivo no actualiza la hoja. Si la vista previa
+queda desactualizada, volver a prepararla antes de aplicar.
 
-1. **Selecciona un producto** en el panel izquierdo (⏳ Pendientes)
+## Estados y respaldo
 
-2. **Busca imágenes:**
-   - Usa el término sugerido en "Búsqueda"
-   - O escribe uno personalizado
-   - Haz clic en "🔍 Buscar imágenes"
+`Pendientes` considera stock, fotos asignadas en el catálogo e imágenes
+locales. `Cola de trabajo` se basa en stock y foto principal del catálogo;
+puede seguir mostrando trabajo preparado localmente hasta actualizar y
+sincronizar Sheets. El archivo `pendientes.csv` usa el estado pendiente.
 
-3. **Selecciona una imagen:**
-   - Click en una imagen de la grilla
-   - Elige variante: 1️⃣ 2️⃣ 3️⃣
-   - Se procesa y guarda automáticamente
+SQLite (`data/solutec.db`) guarda el workflow, la búsqueda guardada y la
+auditoría. Los JPEG de `output/imagenes_aprobadas/` son el inventario físico.
+Los JSON de caché y candidatos son auxiliares; un JSON antiguo de estado se
+conserva como entrada de migración y no reemplaza SQLite.
 
-4. **Repite** para 2-3 variantes (opcional)
+Antes de mover o reinstalar, cerrar la app y respaldar catálogo, `.env`,
+`data/` y `output/`. No borrar JSON ni respaldos `.corrupt` para resolver un
+error. Consultar [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-5. **Listo:** Se marca como ✅ Aprobado automáticamente
-
----
-
-## 📊 Entender el Panel Lateral
-
-### ⏳ Pendientes
-Productos SIN imagen SKU_1.jpg (necesitan trabajo)
-
-### ✅ Aprobados
-Productos CON imagen SKU_1.jpg (completos)
-
-Haz clic en cualquier producto para verlo en detalle.
-
----
-
-## 🎨 4 Formas de Cargar Imágenes
-
-### 1️⃣ Buscar Online (Recomendado)
-- Gratis, sin límites
-- Usa DuckDuckGo
-- Rápido con caché
-
-### 2️⃣ Subir desde PC
-- Arrastra o carga archivo
-- Soporta JPG, PNG, WebP
-- Ideal para fotos profesionales
-
-### 3️⃣ Pegar URL
-- Copia URL de la web
-- Descarga automáticamente
-- Válida cualquier URL de imagen
-
-### 4️⃣ Eliminar
-- En pestaña "Previsualización"
-- Botón 🗑️ al lado de cada imagen
-
----
-
-## 💾 Datos y Archivos
-
-### Datos se guardan en:
-- `data/estado_imagenes.json` - Qué imágenes aprobaste
-- `data/cache_busquedas.json` - Búsquedas previas (rápido)
-- `output/imagenes_aprobadas/` - Imágenes finales procesadas
-
-### NO se pierden si cierras la app ✅
-
----
-
-## 📥 Exportar Resultados
-
-**Generar reporte:**
-1. Haz clic en "💾 Generar pendientes.csv"
-2. Se crea: `output/pendientes.csv`
-3. Contiene todos los productos sin imagen
-
----
-
-## ❓ Preguntas Frecuentes
-
-**¿Puedo editar productos después?**
-- Sí, edita `productos.csv` y recarga la app
-
-**¿Se guardan las búsquedas?**
-- Sí, automáticamente en `cache_busquedas.json`
-- Las búsquedas posteriores son más rápidas
-
-**¿Puedo tener 3 variantes por producto?**
-- Sí: SKU_1.jpg, SKU_2.jpg, SKU_3.jpg
-- Todas se procesan igual
-
-**¿Qué tamaño tienen las imágenes?**
-- SKU_1/2/3: 1000x1000px
-- SKU_mini: 300x300px (automática)
-
-**¿Pierdo datos si desinstalo?**
-- NO, si preservas las carpetas `data/` y `output/`
-
-**¿Funciona sin internet?**
-- Las búsquedas no, pero puedes subir archivos locales
-
----
-
-## 🔧 Comandos Útiles
-
-```bash
-# Actualizar dependencias
-pip install --upgrade -r requirements.txt
-
-# Ver versión de Streamlit
-streamlit --version
-
-# Limpiar caché de Streamlit
-streamlit cache clear
-
-# Ver si todo está OK
-streamlit run app.py --logger.level=debug
-```
-
----
-
-## 🚀 Próximas Mejoras (Fase 2)
-
-- 📤 Exportar a Google Drive
-- 📊 Integración Datamap1
-- ☁️ Sincronización automática
-- 🎯 Búsqueda avanzada
-
----
-
-**¡Listo para usar! 🎉**
-
-Si tienes problemas, consulta `TROUBLESHOOTING.md`
+La evidencia de pruebas y los límites pendientes están en
+[la auditoría vigente](docs/AUDIT_2026-09-07.md).
