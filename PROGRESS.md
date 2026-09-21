@@ -13,5 +13,7 @@
 - Fallos del arnés resueltos: venv antiguo incompleto, ruta pytest mal escapada,
   clics sin esperar rerun. Copia nativa oculta reemplazada por iframe soportado.
 - Instancias temporales cerradas. No quedan fixes confirmados pendientes.
-- Fuera de este cierre: prueba con credenciales reales y publicación de release.
+- Publicación autorizada: preparando v1.1.9 con versión interna e instalador
+  propios. Sigue: build aislado, subida de código/tag y release privada.
+- Fuera de este cierre: prueba con credenciales reales.
 - Informe completo: docs/AUDIT_2026-09-07.md. No reauditar lo ya verificado.

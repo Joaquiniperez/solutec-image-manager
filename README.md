@@ -45,16 +45,16 @@ Si el ecommerce exige `1200x1200`, se puede cambiar `CANVAS_SIZE=1200` en `.env`
 
 ### Instalador recomendado
 
-Ejecutar `SolutecImageManager-Setup-1.1.8.exe`. No requiere Python. Crea un
+Ejecutar `SolutecImageManager-Setup-1.1.9.exe`. No requiere Python. Crea un
 acceso directo y guarda los archivos de trabajo en:
 
 ```text
 %LOCALAPPDATA%\SolutecImageManager
 ```
 
-Ese instalador publicado no incorpora las correcciones posteriores del
-repositorio hasta que se reconstruya y publique una nueva versión. Consultar
-la auditoría vigente para distinguir código verificado y artefacto distribuido.
+La versión 1.1.9 incorpora las correcciones de la auditoría de estabilidad.
+Consultar [las notas de versión](docs/RELEASE_v1.1.9.md) y la auditoría vigente
+para conocer los cambios y la evidencia de validación.
 
 Al abrirse por primera vez descarga automáticamente la hoja pública
 `output_csv`. La escritura en Sheets continúa deshabilitada hasta configurar
