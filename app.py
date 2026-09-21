@@ -34,6 +34,7 @@ from src.google_drive import (
     GoogleDriveGateway,
 )
 from config import (
+    CONFIG_ERRORS,
     CANVAS_SIZE,
     MINI_SIZE,
     MIN_IMAGE_SIZE,
@@ -493,7 +494,7 @@ def render_preview_controls(context: str):
     st.session_state.current_preview['offset_y'] = offset_y
 
     # Render preview image bytes
-    preview_bytes = st.session_state.processor.render_preview_bytes(pil, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y)
+    preview_bytes = st.session_state.processor.render_preview_bytes(pil, CANVAS_SIZE, scale=scale, offset_x=offset_x, offset_y=offset_y)
     if preview_bytes:
         st.image(preview_bytes, use_container_width=True)
 
@@ -525,7 +526,7 @@ def render_preview_controls(context: str):
                 st.rerun()
                 return
             success = st.session_state.processor.process_and_save(
-                pil, output_path, 1000, scale=scale, offset_x=offset_x, offset_y=offset_y
+                pil, output_path, CANVAS_SIZE, scale=scale, offset_x=offset_x, offset_y=offset_y
             )
             if not success:
                 logger.error("Image save failed. sku=%s variant=%s file=%s", sku, variant, output_path.name)
@@ -1304,6 +1305,10 @@ def render_sheets_write_panel():
 # ============ MAIN ============
 def main():
     """Main application function."""
+    if CONFIG_ERRORS:
+        for error in CONFIG_ERRORS:
+            st.error(error)
+        return
     init_session_state()
     all_products = st.session_state.loader.get_all_products()
     refresh_status_index()

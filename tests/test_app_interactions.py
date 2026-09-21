@@ -164,3 +164,29 @@ def test_edit_product_search_updates_search_box(ui):
     app, _ = ui
     app.text_input(key="busqueda_edit_A").set_value("new query").run()
     assert app.text_input(key="search_input_A").value == "new query"
+
+
+def test_editor_respects_configured_canvas_and_mini(ui, monkeypatch):
+    app, root = ui
+    import config
+    monkeypatch.setattr(config, "CANVAS_SIZE", 720)
+    app.session_state["processor"].mini_size = 160
+    prepare(app)
+    app.button(key="online_A_sku_1_save").click().run()
+    assert not app.exception
+    with Image.open(root / "output" / "imagenes_aprobadas" / "A_1.jpg") as saved:
+        assert saved.size == (720, 720)
+    with Image.open(root / "output" / "imagenes_aprobadas" / "A_mini.jpg") as saved:
+        assert saved.size == (160, 160)
+
+
+def test_invalid_config_stops_before_initialization(ui, monkeypatch):
+    _, root = ui
+    import config
+    monkeypatch.setattr(config, "CONFIG_ERRORS", ["CANVAS_SIZE inválido"])
+    monkeypatch.setattr(config, "DATA_DIR", root / "must-not-be-created")
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+    assert not app.exception
+    assert [item.value for item in app.error] == ["CANVAS_SIZE inválido"]
+    assert not (root / "must-not-be-created").exists()
+    assert "database" not in app.session_state
