@@ -1092,27 +1092,57 @@ def render_main_content():
             )
         else:
             try:
-                drive_files = cached_drive_files(credentials, folder_id)
-                drive_matches = GoogleDriveGateway.match_files(
-                    drive_files,
-                    sku,
+                drive_context = (
+                    sku, credentials, folder_id,
                     st.session_state.get(temp_busqueda_key, product.get("BUSQUEDA", "")),
                 )
-                if not drive_matches:
+                if st.session_state.get("drive_result_context") != drive_context:
+                    st.session_state.drive_matches = None
+                    st.session_state.drive_previews = {}
+                    st.session_state.drive_result_context = drive_context
+                page_key = f"drive_{sku}_page"
+                if st.button("Buscar archivos en Drive", key=f"drive_{sku}_search"):
+                    st.session_state.drive_matches = None
+                    st.session_state.drive_previews = {}
+                    st.session_state.pop(page_key, None)
+                    drive_files = cached_drive_files(credentials, folder_id)
+                    st.session_state.drive_matches = GoogleDriveGateway.match_files(
+                        drive_files, sku, drive_context[-1],
+                    )
+                drive_matches = st.session_state.drive_matches
+                if drive_matches is None:
+                    st.info("Pulsá Buscar archivos en Drive para consultar este producto.")
+                elif not drive_matches:
                     st.info("No se encontraron archivos para este producto en Drive.")
                 else:
                     st.caption(f"{len(drive_matches)} archivo(s) coincidente(s)")
-                    for row_start in range(0, len(drive_matches), 4):
+                    page = st.selectbox(
+                        "Página de Drive",
+                        range(1, (len(drive_matches) + 3) // 4 + 1),
+                        key=page_key,
+                    )
+                    row_start = (page - 1) * 4
+                    page_items = drive_matches[row_start:row_start + 4]
+                    if st.button("Cargar previsualizaciones de esta página", key=f"drive_{sku}_load_page"):
+                        with st.spinner("Cargando hasta cuatro previsualizaciones…"):
+                            with ThreadPoolExecutor(max_workers=4) as executor:
+                                futures = {
+                                    executor.submit(cached_drive_preview, credentials, folder_id, item["id"]): item["id"]
+                                    for item in page_items
+                                }
+                                for future in as_completed(futures):
+                                    st.session_state.drive_previews[futures[future]] = future.result()
+                    if page_items:
                         columns = st.columns(4)
-                        for column, item in zip(columns, drive_matches[row_start:row_start + 4]):
+                        for column, item in zip(columns, page_items):
                             with column:
-                                preview_payload = cached_drive_preview(
-                                    credentials, folder_id, item["id"]
-                                )
+                                preview_payload = st.session_state.drive_previews.get(item["id"])
                                 if preview_payload:
                                     st.image(preview_payload, width="stretch")
-                                else:
+                                elif item["id"] in st.session_state.drive_previews:
                                     st.warning("No se pudo cargar la previsualización desde Drive.")
+                                else:
+                                    st.caption("Previsualización pendiente de carga.")
                                 st.write(item.get("name", "Sin nombre"))
                                 st.caption(f"Carpeta: {folder_id}")
                                 st.caption(f"Coincidencia: {item.get('match_score', 0):.0%}")

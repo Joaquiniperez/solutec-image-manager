@@ -190,3 +190,46 @@ def test_invalid_config_stops_before_initialization(ui, monkeypatch):
     assert [item.value for item in app.error] == ["CANVAS_SIZE inválido"]
     assert not (root / "must-not-be-created").exists()
     assert "database" not in app.session_state
+
+
+@pytest.mark.parametrize("download_fails", [False, True])
+def test_drive_does_not_fetch_on_unrelated_reruns(ui, monkeypatch, download_fails):
+    app, root = ui
+    from src.google_drive import GoogleDriveGateway, DriveAccessError
+    credentials = root / "fake-creds.json"
+    credentials.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(credentials))
+    monkeypatch.setenv("GOOGLE_DRIVE_FOLDER_ID", "fixture-folder")
+    calls = []
+    downloads = []
+    files = [{"id": str(i), "name": f"A_{i}.jpg", "match_score": 1} for i in range(5)]
+    monkeypatch.setattr(GoogleDriveGateway, "__init__", lambda *a, **k: None)
+    monkeypatch.setattr(GoogleDriveGateway, "list_images", lambda *a: calls.append("list") or files)
+    monkeypatch.setattr(GoogleDriveGateway, "match_files", staticmethod(lambda *a: files))
+    def download(self, file_id):
+        downloads.append(file_id)
+        if download_fails:
+            raise DriveAccessError("fixture offline")
+        return Image.new("RGB", (600, 400), "blue")
+    monkeypatch.setattr(GoogleDriveGateway, "download_image", download)
+    app.run()
+    assert not app.exception
+    assert not calls
+    app.button(key="drive_A_search").click().run()
+    assert calls == ["list"]
+    assert not downloads
+    app.button(key="drive_A_load_page").click().run()
+    assert not app.exception
+    assert sorted(downloads) == ["0", "1", "2", "3"]
+    app.run()
+    assert len(downloads) == 4
+    app.selectbox(key="drive_A_page").select(2).run()
+    assert len(downloads) == 4
+    app.button(key="drive_A_load_page").click().run()
+    assert sorted(downloads) == ["0", "1", "2", "3", "4"]
+    if download_fails:
+        assert any("No se pudo cargar" in w.value for w in app.warning)
+    app.button(key="sid_B").click().run()
+    assert not app.exception
+    assert app.session_state["drive_matches"] is None
+    assert len(downloads) == 5
