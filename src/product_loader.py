@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional
 import logging
+import math
 
 import pandas as pd
 
@@ -152,21 +153,22 @@ class ProductLoader:
         return product
 
     def has_available_stock(self, product: Dict[str, str]) -> bool:
-        """Return whether a product should be considered available for work."""
+        """Require a positive stock count or an explicit availability label."""
         stock = self._clean(product.get("STOCK", ""))
         if not stock:
-            return True
+            return False
 
         upper = stock.upper()
         if "SIN STOCK" in upper or "NO DISPONIBLE" in upper or upper in {"0", "0.0"}:
             return False
-        if "STOCK DISPONIBLE" in upper or "DISPONIBLE" in upper:
+        if upper in {"STOCK DISPONIBLE", "DISPONIBLE"}:
             return True
 
         try:
-            return float(stock.replace(",", ".")) > 0
+            quantity = float(stock.replace(",", "."))
+            return math.isfinite(quantity) and quantity > 0
         except ValueError:
-            return bool(stock)
+            return False
 
     def get_all_products(self) -> List[Dict[str, str]]:
         return self.products
