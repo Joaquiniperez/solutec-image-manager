@@ -1240,10 +1240,19 @@ def render_sheets_write_panel():
         return
     with st.expander("Actualizar Google Sheets (con vista previa)"):
         products = get_exportable_products()
+        image_fields = ("mini", "sku_1", "sku_2", "sku_3", "sku_4")
+        target = (
+            os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
+            os.getenv("OUTPUT_WORKSHEET", "output_csv"),
+        )
         st.caption(
             f"{len(products)} productos confirmados como subidos por FileZilla."
         )
         if st.button("Preparar vista previa", disabled=not products):
+            for key in ("sheet_gateway", "sheet_snapshot", "sheet_target"):
+                st.session_state.pop(key, None)
+            st.session_state.sheet_changes = []
             estados = st.session_state.storage.load_estado()
             updates = []
             for product in products:
@@ -1263,12 +1272,18 @@ def render_sheets_write_panel():
                     os.environ["GOOGLE_SHEETS_SPREADSHEET_ID"],
                     os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
                 )
-                st.session_state.sheet_gateway = gateway
-                st.session_state.sheet_changes = gateway.preview_changes(
+                changes = gateway.preview_changes(
                     os.getenv("OUTPUT_WORKSHEET", "output_csv"),
                     updates,
                     SHEET_ALIASES,
                 )
+                st.session_state.sheet_gateway = gateway
+                st.session_state.sheet_changes = changes
+                st.session_state.sheet_target = target
+                st.session_state.sheet_snapshot = {
+                    change.sku: tuple(estados.get(change.sku, {}).get(f) or "" for f in image_fields)
+                    for change in changes
+                }
             except Exception as exc:
                 st.error(f"No se pudo crear la vista previa: {exc}")
 
@@ -1283,17 +1298,32 @@ def render_sheets_write_panel():
             )
             if st.button("Aplicar cambios mostrados"):
                 try:
+                    affected_skus = {change.sku for change in changes}
+                    available_skus = {product["SKU"] for product in products}
+                    current = st.session_state.storage.load_estado()
+                    snapshot = st.session_state.get("sheet_snapshot", {})
+                    if (
+                        st.session_state.get("sheet_target") != target
+                        or not affected_skus.issubset(available_skus)
+                        or any(
+                            snapshot.get(sku) != tuple(current.get(sku, {}).get(f) or "" for f in image_fields)
+                            for sku in affected_skus
+                        )
+                    ):
+                        raise SheetsConflictError(
+                            "Los datos locales o el destino cambiaron. Generá otra vista previa."
+                        )
                     count = st.session_state.sheet_gateway.apply_changes(
                         changes, allow_overwrite=overwrite
                     )
                     st.session_state.database.audit(
                         "sheets_apply", details={"cells": count}
                     )
-                    for product in products:
-                        estado = st.session_state.storage.get_product_estado(product["SKU"])
+                    for sku in sorted(affected_skus):
+                        estado = st.session_state.storage.get_product_estado(sku)
                         estado["workflow_status"] = "actualizado_output_csv"
                         estado["output_csv_updated"] = True
-                        st.session_state.storage.update_product_estado(product["SKU"], estado)
+                        st.session_state.storage.update_product_estado(sku, estado)
                     st.success(f"{count} celdas actualizadas")
                     st.session_state.sheet_changes = []
                 except SheetsConflictError as exc:
