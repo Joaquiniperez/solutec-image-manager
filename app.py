@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from dotenv import load_dotenv
 import pandas as pd
+import html
+import json
 import hashlib
 import logging
 from logging.handlers import RotatingFileHandler
@@ -959,8 +961,15 @@ def render_main_content():
                             if url:
                                 source_page = result.get('page_url') or url
                                 st.markdown(f"[Abrir fuente]({source_page})")
-                                with st.expander("Copiar URL"):
-                                    st.code(url, language=None, wrap_lines=True)
+                                copy_value = html.escape(json.dumps(url), quote=True)
+                                st.iframe(
+                                    '<button type="button" onclick="navigator.clipboard.writeText('
+                                    + copy_value
+                                    + ').then(() =&gt; this.textContent=\'URL copiada\')'
+                                    + '.catch(() =&gt; this.textContent=\'Copiá desde el campo URL\')'
+                                    + '">Copiar URL</button>',
+                                    height=40,
+                                )
                                 st.text_input(
                                     "URL",
                                     value=url,
